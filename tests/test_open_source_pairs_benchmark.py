@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from belief.benchmark.open_source_pairs import (
     OpenSourcePairsError,
     evaluate_open_source_pairs_benchmark,
     load_open_source_pairs_manifest,
+    open_source_pairs_projection_digest,
     write_open_source_pairs_result,
 )
 
@@ -216,3 +218,123 @@ def test_recovery_manifest_freezes_v1_cases_and_thresholds() -> None:
     assert recovery["classification"]["role"] == "public_development_recovery"
     assert "post-development" in recovery["classification"]["claim_boundary"]
     assert recovery["classification"] != baseline["classification"]
+
+
+def test_output_projection_ignores_revision_environment_and_durations(tmp_path):
+    manifest, repositories = _fixture(tmp_path)
+    first = evaluate_open_source_pairs_benchmark(
+        manifest, repositories, belief_revision="a" * 40, analyzer=_analyzer,
+    )
+    second = evaluate_open_source_pairs_benchmark(
+        manifest, repositories, belief_revision="b" * 40, analyzer=_analyzer,
+    )
+    second["execution_environment"]["python"]["version"] = "other-runtime"
+    second["duration_seconds"] = 999.0
+
+    assert first["projection_digest"] == second["projection_digest"]
+    assert open_source_pairs_projection_digest(first) == open_source_pairs_projection_digest(second)
+    assert first["deterministic_digest"] != second["deterministic_digest"]
+    assert first["execution_environment"]["python"]["version"]
+    assert isinstance(first["execution_environment"]["z3"]["import_available"], bool)
+
+
+def test_output_projection_reads_legacy_v1_without_mutating_it(tmp_path):
+    manifest, repositories = _fixture(tmp_path)
+    current = evaluate_open_source_pairs_benchmark(
+        manifest, repositories, belief_revision="a" * 40, analyzer=_analyzer,
+    )
+    legacy = deepcopy(current)
+    legacy["schema_version"] = "belief.open_source_pairs_result.v1"
+    legacy["runner_version"] = "open_source_pairs_static_v1"
+    for key in ("projection_digest", "projection_version", "execution_environment"):
+        legacy.pop(key)
+    before = deepcopy(legacy)
+
+    assert open_source_pairs_projection_digest(legacy) == current["projection_digest"]
+    assert legacy == before
+
+
+@pytest.mark.parametrize("field", ["cases", "thresholds", "metrics", "belief"])
+def test_output_projection_preserves_observed_differences(tmp_path, field):
+    manifest, repositories = _fixture(tmp_path)
+    result = evaluate_open_source_pairs_benchmark(
+        manifest, repositories, belief_revision="a" * 40, analyzer=_analyzer,
+    )
+    changed = deepcopy(result)
+    if field == "cases":
+        changed[field][0]["fixed_warning_false_positive"] = True
+    elif field == "thresholds":
+        changed[field]["minimum_paired_discrimination_rate"] = 0.5
+    elif field == "metrics":
+        changed[field]["analysis_error_count"] = 1
+    else:
+        changed[field]["analysis_options"]["max_files"] += 1
+    assert open_source_pairs_projection_digest(changed) != result["projection_digest"]
+
+
+def test_output_projection_rejects_unknown_or_incomplete_schema():
+    with pytest.raises(OpenSourcePairsError, match="unsupported"):
+        open_source_pairs_projection_digest({"schema_version": "unknown"})
+    with pytest.raises(OpenSourcePairsError, match="incomplete"):
+        open_source_pairs_projection_digest({"schema_version": "belief.open_source_pairs_result.v1"})
+
+
+def test_environment_records_missing_z3_without_claiming_solver_use(monkeypatch):
+    from belief import logic_ir
+    from belief.benchmark import open_source_pairs
+
+    def missing(_distribution):
+        raise open_source_pairs.PackageNotFoundError
+
+    monkeypatch.setattr(open_source_pairs, "distribution_version", missing)
+    monkeypatch.setattr(logic_ir, "Z3_AVAILABLE", False)
+    environment = open_source_pairs._execution_environment()
+    assert environment["z3"] == {
+        "distribution": "z3-solver", "installed_version": None,
+        "import_available": False, "runtime_version": None,
+    }
+
+
+def test_pair_observability_does_not_change_detection_projection(tmp_path):
+    manifest, repositories = _fixture(tmp_path)
+    plain = evaluate_open_source_pairs_benchmark(manifest, repositories, belief_revision="a" * 40, analyzer=_analyzer, clock=lambda: 0.0)
+
+    def annotated(root, options):
+        result = _analyzer(root, options)
+        result["audit_cases"][0]["structured_dataflow"] = {"guard_rejections": [{"guard_id": "g1", "file": "src/app.py", "line": 3, "sink_line": 4, "reason": "root_trust_unknown"}]}
+        result["dataflow_summaries"] = {"src/app.py": {"analysis_statistics": {"dataflow_nodes_visited": 7, "path_binding_nodes_visited": 2}}}
+        return result
+
+    observed = evaluate_open_source_pairs_benchmark(manifest, repositories, belief_revision="a" * 40, analyzer=annotated, clock=lambda: 0.0)
+    assert observed["cases"] == plain["cases"]
+    assert observed["projection_digest"] == plain["projection_digest"]
+    assert observed["deterministic_digest"] != plain["deterministic_digest"]
+    assert len(observed["observability"]["analyses"]) == 4
+    sample = observed["observability"]["analyses"][0]
+    assert sample["guard_rejection_occurrences"] == {"root_trust_unknown": 1}
+    assert sample["analysis_statistics_by_file"]["src/app.py"]["dataflow_nodes_visited"] == 7
+
+
+def test_pair_observability_reports_truncations_per_file(tmp_path):
+    manifest, repositories = _fixture(tmp_path)
+
+    def truncated(root, options):
+        result = _analyzer(root, options)
+        result["diagnostics"] = [{"code": "analysis_truncated_max_nodes", "file": "src/app.py", "line": 4}, {"code": "analysis_truncated_max_depth", "file": "src/app.py", "line": 3}]
+        return result
+
+    result = evaluate_open_source_pairs_benchmark(manifest, repositories, belief_revision="a" * 40, analyzer=truncated)
+    assert result["observability"]["analyses"][0]["truncations_by_file"] == {"src/app.py": {"analysis_truncated_max_nodes": 1, "analysis_truncated_max_depth": 1}}
+
+
+def test_observability_collection_error_is_visible_without_rewriting_detector_result(tmp_path, monkeypatch):
+    from belief.benchmark import open_source_pairs
+    manifest, repositories = _fixture(tmp_path)
+
+    def broken(*args):
+        raise RuntimeError("synthetic diagnostic failure")
+
+    monkeypatch.setattr(open_source_pairs, "_analysis_observability", broken)
+    result = evaluate_open_source_pairs_benchmark(manifest, repositories, belief_revision="a" * 40, analyzer=_analyzer)
+    assert result["status"] == "passed"
+    assert "synthetic diagnostic failure" in result["observability"]["analyses"][0]["collection_error"]

@@ -160,6 +160,7 @@ def test_native_detectors_reach_pipeline_audit_cases(
         (
             '''
 def build_path(input_value, trusted_root):
+    trusted_root = "/srv/assets"
     candidate = (Path(trusted_root) / input_value).resolve()
     if not candidate.is_relative_to(trusted_root):
         raise ValueError("outside root")

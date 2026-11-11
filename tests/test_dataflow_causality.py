@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -396,6 +397,19 @@ def test_protected_benchmark_path_has_causal_commonpath_guard() -> None:
     assert path.guarantees[0].line < path.sink.line
 
 
+def test_module_bindings_do_not_consume_function_dataflow_budget() -> None:
+    function = "def handler(name):\n    open(name)\n"
+    baseline = analyze_source_dataflow(function, "synthetic.py", max_nodes=25)
+    padded = analyze_source_dataflow(
+        "\n".join(f"SETTING_{index} = {index}" for index in range(120)) + "\n" + function,
+        "synthetic.py", max_nodes=25,
+    )
+    assert len(baseline.paths) == len(padded.paths) == 1
+    assert not any(item["reason"] == "analysis_truncated_max_nodes" for item in padded.diagnostics)
+    assert padded.analysis_statistics["dataflow_nodes_visited"] == baseline.analysis_statistics["dataflow_nodes_visited"]
+    assert padded.analysis_statistics["path_binding_nodes_visited"] > 0
+
+
 def test_dataflow_nodes_include_execution_order_metadata() -> None:
     source = """
 def handler():
@@ -677,3 +691,168 @@ def handler(flag):
 
     assert dataflow_path.sanitized is False
     assert taint_path.sanitized is False
+
+
+# B1: a def-anchored finding must not silently bind the first sink of a function.
+_MULTI_SINK_SOURCE = (
+    "import os\n"
+    "\n"
+    "def download():\n"
+    "    first = request.args['a']\n"
+    "    open(os.path.join(BASE, first))\n"
+    "    second = request.args['b']\n"
+    "    target = os.path.join(BASE, second)\n"
+    "    open(target)\n"
+)
+
+
+def _def_anchored_finding(**metadata) -> Finding:
+    return _path_finding(
+        line=3, end_line=8, metadata={"function_name": "download", **metadata},
+    )
+
+
+def test_def_anchor_with_several_sinks_never_selects_the_first_sink() -> None:
+    summary = analyze_source_dataflow(_MULTI_SINK_SOURCE, "app.py")
+    finding = _def_anchored_finding()
+
+    assert sorted(path.sink_line for path in summary.paths) == [5, 8]
+    assert dataflow_paths_for_finding(finding, [summary]) == []
+    assert dataflow_for_finding(finding, [summary]) is None
+    attach_dataflow_to_findings([finding], [summary])
+    case = audit_case_from_finding(finding)
+    assert "dataflow" not in finding.metadata
+    assert case is not None
+    assert case.source == case.sink == ""
+
+
+@pytest.mark.parametrize(
+    ("sink_line", "source", "sink"),
+    [
+        (5, "request.args['a']", "open(os.path.join(BASE, first))"),
+        (8, "request.args['b']", "open(target)"),
+        ("8", "request.args['b']", "open(target)"),
+    ],
+)
+def test_explicit_sink_line_selects_its_own_path_among_several_sinks(
+    sink_line, source, sink,
+) -> None:
+    summary = analyze_source_dataflow(_MULTI_SINK_SOURCE, "app.py")
+    finding = _def_anchored_finding(sink_line=sink_line)
+
+    paths = dataflow_paths_for_finding(finding, [summary])
+    payload = dataflow_for_finding(finding, [summary])
+
+    assert [path.sink_line for path in paths] == [int(sink_line)]
+    assert payload is not None
+    assert payload["source"] == source
+    assert payload["sink"] == sink
+    assert payload["sink_line"] == int(sink_line)
+    assert payload["path_count"] == 1
+    assert finding.line == 3  # The historical anchor is reported, not rewritten.
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"sink_line": 6},  # Inside the function, but no sink at that line.
+        {"sink_line": 12},  # Outside the finding's declared def extent.
+        {"sink_line": 12, "function_name": ""},  # Only the extent can refute it.
+        {"sink_line": 5, "function_name": "other"},  # Another operation.
+    ],
+)
+def test_incompatible_explicit_sink_line_never_falls_back_to_another_sink(metadata) -> None:
+    source = _MULTI_SINK_SOURCE + "\n\ndef other():\n    open(request.args['c'])\n"
+    summary = analyze_source_dataflow(source, "app.py")
+    finding = _def_anchored_finding(**metadata)
+
+    assert dataflow_paths_for_finding(finding, [summary]) == []
+    assert dataflow_for_finding(finding, [summary]) is None
+
+
+def test_two_sinks_on_one_explicit_line_are_ambiguous() -> None:
+    source = (
+        "def download():\n"
+        "    first = request.args['a']\n"
+        "    second = request.args['b']\n"
+        "    open(first); open(second)\n"
+    )
+    summary = analyze_source_dataflow(source, "app.py")
+    finding = _path_finding(line=4, metadata={"function_name": "download"})
+
+    assert len(summary.paths) == 2
+    assert dataflow_paths_for_finding(finding, [summary]) == []
+
+
+def test_def_anchor_keeps_its_unique_sink_with_several_sources() -> None:
+    source = """
+def handler():
+    safe_id = os.path.basename(request.args.get("safe"))
+    unsafe_id = request.args.get("unsafe")
+    Document.query.filter_by(id=safe_id, object_id=unsafe_id)
+"""
+    summary = analyze_source_dataflow(source, "app.py")
+    finding = _path_finding(
+        rule_id="CWE-639", cwe="CWE-639", line=2, end_line=5,
+        title="Unscoped object lookup", description="Review this lookup.",
+        metadata={"function_name": "handler"},
+    )
+
+    paths = dataflow_paths_for_finding(finding, [summary])
+    payload = dataflow_for_finding(finding, [summary])
+
+    assert len(paths) == 2
+    assert {path.sink_line for path in paths} == {5}
+    assert [path.sanitized for path in paths] == [False, True]
+    assert payload is not None
+    assert payload["source"] == 'request.args.get("unsafe")'
+    assert payload["path_count"] == 2
+
+
+def test_def_anchor_with_one_sink_of_the_wanted_category_stays_bound() -> None:
+    source = (
+        "def download():\n"
+        "    name = request.args['a']\n"
+        "    requests.get(name)\n"
+        "    open(name)\n"
+    )
+    summary = analyze_source_dataflow(source, "app.py")
+    finding = _path_finding(line=1, end_line=4, metadata={"function_name": "download"})
+
+    assert {path.cwe for path in summary.paths} == {"CWE-22", "CWE-918"}
+    payload = dataflow_for_finding(finding, [summary])
+    assert payload is not None
+    assert payload["sink_line"] == 4
+    assert payload["path_count"] == 1
+
+
+def test_producer_findings_bind_their_exact_sink_in_a_multi_sink_function() -> None:
+    summary = analyze_source_dataflow(_MULTI_SINK_SOURCE, "app.py")
+    findings = [
+        Finding.from_belief(belief, source="security")
+        for belief in SecurityPatternExtractor().extract(_MULTI_SINK_SOURCE, "app.py")
+        if belief.cwe == "CWE-22"
+    ]
+    bound = {}
+    sink_lines = {path.sink_line for path in summary.paths}
+    reported = set()
+    for finding in findings:
+        assert (finding.line, finding.end_line) == (3, 8)  # Anchored on the def.
+        reported_line = int(
+            re.search(r"\bline\s*[:#]?\s*(\d+)\b", finding.evidence or "").group(1)
+        )
+        reported.add(reported_line)
+        payload = dataflow_for_finding(finding, [summary])
+        if reported_line not in sink_lines:
+            # e.g. os.path.join at line 7: no local sink there, nothing borrowed.
+            assert payload is None
+            continue
+        assert payload is not None
+        assert payload["sink_line"] == reported_line
+        bound[reported_line] = payload["source"]
+
+    assert {5, 8} <= reported
+    assert bound == {5: "request.args['a']", 8: "request.args['b']"}
+    # The same producer finding without its sink evidence is a def-only anchor.
+    anonymous = replace(findings[0], evidence="", description="", title="")
+    assert dataflow_for_finding(anonymous, [summary]) is None

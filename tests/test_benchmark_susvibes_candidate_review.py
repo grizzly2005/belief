@@ -43,7 +43,8 @@ SECURE_SOURCE = """\
 import os
 
 def read_asset(root, name):
-    path = os.path.abspath(os.path.join(root, name))
+    root = "/srv/assets"
+    path = os.path.realpath(os.path.join(root, name))
     if os.path.commonpath([root, path]) != root:
         raise ValueError("outside root")
     return open(path).read()

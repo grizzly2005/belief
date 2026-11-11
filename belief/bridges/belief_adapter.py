@@ -175,6 +175,10 @@ def dict_to_belief(d: Dict[str, Any]) -> Optional["Belief"]:
         conf = _confidence(src, d.get("raw", {}))
         # Propagate explicit CWE from the bridge finding when present
         bridge_cwe = d.get("cwe") or ""
+        raw = d.get("raw") if isinstance(d.get("raw"), dict) else d
+        api_metadata = raw.get("metadata") if isinstance(raw.get("metadata"), dict) else {}
+        if not isinstance(api_metadata.get("api_model"), dict):
+            api_metadata = {}
         return Belief(
             predicate=pred,
             scope=scope,
@@ -185,10 +189,12 @@ def dict_to_belief(d: Dict[str, Any]) -> Optional["Belief"]:
             artifact_kind=ArtifactKind.SOURCE_CODE,
             confidence_score=conf,
             cwe=bridge_cwe,
+            canonical_key=str(api_metadata.get("canonical_key") or ""),
             source_metadata={
                 "source": src,
                 "rule_id": d.get("rule_id") or d.get("test_id") or d.get("check_id", ""),
                 "severity": d.get("severity") or d.get("issue_severity", ""),
+                **{key: api_metadata[key] for key in ("api_model", "path_operation", "canonical_key", "sink_column", "function_name") if key in api_metadata},
             },
         )
     except Exception as e:

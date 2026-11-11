@@ -145,10 +145,13 @@ Attempts become durable before execution, terminal publication is
 single-assignment and idempotent, and restart reconstruction fails closed on
 missing or modified material.
 
-Current reachability is intentionally narrow. The ledger is a Python library
-API, not a CLI surface. Its proof-producing helper is restricted to first-party
-registered fixtures and `ValidationContractSeed` subjects; BELIEF does not yet
-provide a proof-authoritative executor for arbitrary or real project targets.
+Current reachability is intentionally narrow. The package CLI and MCP remain
+fixture-bound. The ledger library also supports a host-injected executor for
+explicitly granted `AuditCase` subjects. The reviewed development script
+`scripts/run_real_source_validation.py` connects that API to a pinned Docker
+runtime for one known-source Mistune pilot, including durable replay and unsigned
+export. It does not execute arbitrary scan findings. See the
+[real-source workflow and verified limits](docs/research/REAL_SOURCE_VALIDATION.md).
 The ledger is also an integrity boundary, not a Python sandbox or signed store:
 arbitrary in-process Python is in the trusted computing base, and rollback
 detection requires the authority digest and snapshot identifier to be pinned
@@ -156,6 +159,38 @@ outside the store.
 
 See the [validation proof contract](docs/VALIDATION_PROOF_V1.md) and the
 [strict proof-link schema](schemas/belief-validation-proof-v1.schema.json).
+
+### Exact attribution and optional statement authentication
+
+`belief localize` provides a separate `belief.localization.v2` observation.
+It requires a pre-frozen oracle with the complete case-sensitive path, source
+digest, exact function, call position, canonical API, operand role, operation,
+and source identity. It reanalyzes those exact source bytes; an imported audit
+cannot supply an invented positive path. Missing, ambiguous or incomplete
+observations remain in the denominator. Historical v1 scores and frozen
+results are unchanged. This measures static attribution, not exploitability.
+
+```bash
+belief localize --oracle oracle-v2.json --source-root pinned-source --output attribution-v2.json
+python -m pip install -e ".[attestation]"
+belief attest sign --statement statement.unsigned.json --private-key operator.pem --output statement.dsse.json
+belief attest verify --envelope statement.dsse.json --trusted-key trusted-public.pem --expectations trusted-pins.json
+```
+
+The optional DSSE/Ed25519 boundary authenticates a statement against keys and
+exact content, subject and policy pins supplied independently by the operator.
+It never grants BELIEF proof authority. No production key is generated or
+selected automatically. Existing unsigned exports retain their meaning.
+The real-source pilot supports `replay --installed --read-only`: an externally
+pinned ledger generation is read without creating, cleaning or recovering
+storage; pending transactions fail closed. See the
+[exact attribution and attestation guide](docs/research/EXACT_ATTRIBUTION_AND_ATTESTATIONS.md)
+for schemas, commands, trust inputs and limits.
+
+New structured cases include call/source positions in their identity to keep
+two operations on one line distinct. Cases without structured call columns
+retain their historical identity. Stored cases and proofs remain bound to
+their existing pins; regenerated cases require new explicit grants.
 
 ### External intelligence
 
@@ -948,7 +983,7 @@ current target is `0.3.0`. Consumers should review these changes before tracking
 | Dataset JSONL | Export and validation move from `belief.sft.v1` to strict `belief.sft.v2` | Regenerate v1 datasets; the v1 schema is historical only |
 | BELIEF-to-PDX | Exports signal-only `UNCERTAIN` with weight `0.0` without proof | Do not interpret exported deltas as confirmed validation |
 | Python API | `AuditCase.from_dict()` rejects unknown fields and authority APIs accept one exact snapshot | Validate producers and migrate legacy proof-index/context callers |
-| Installation | External intelligence uses only the standard library and adds no extra | No intelligence dependency change; `pip install -e ".[dev,z3,web-validation]"` matches CI |
+| Installation | External intelligence uses only the standard library and adds no extra | CI uses `pip install -e ".[dev,z3,web-validation,attestation]"`; Ed25519 authentication is optional |
 
 Bug-bounty Markdown and patch review recompute reportability instead of trusting
 a serialized block. Six legacy consumers still surface parts of serialized

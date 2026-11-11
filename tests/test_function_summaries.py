@@ -33,6 +33,26 @@ def _kinds(summary):
     return {effect.kind for effect in summary.effects}
 
 
+@pytest.mark.parametrize("rejection", [
+    "        if strict:\n            raise ValueError()",
+    "        for item in values:\n            break",
+    "        def nested():\n            raise ValueError()",
+    "        try:\n            raise ValueError()\n        except ValueError:\n            pass",
+])
+def test_conditional_or_nested_exit_is_not_an_abortive_summary(tmp_path, rejection):
+    _write(tmp_path / "guard.py", "def check(value):\n    if not value:\n" + rejection + "\n    return value\n")
+    summary = _by_name(analyze_function_summaries(tmp_path))["check"]
+    assert SummaryKind.PREDICATE_GUARD in _kinds(summary)
+    assert SummaryKind.ABORTIVE_GUARD not in _kinds(summary)
+    assert SummaryKind.VALIDATOR not in _kinds(summary)
+
+
+def test_all_rejection_paths_must_exit_for_an_abortive_summary(tmp_path):
+    _write(tmp_path / "guard.py", "def check(value):\n    if not value:\n        if strict:\n            raise ValueError()\n        else:\n            return None\n    return value\n")
+    summary = _by_name(analyze_function_summaries(tmp_path))["check"]
+    assert SummaryKind.ABORTIVE_GUARD in _kinds(summary)
+
+
 def test_summary_inference_covers_composable_effect_kinds(tmp_path: Path):
     _write(
         tmp_path / "module.py",

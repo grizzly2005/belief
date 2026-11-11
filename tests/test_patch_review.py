@@ -63,7 +63,8 @@ SAFE_SOURCE = """\
 import os
 
 def read_asset(root, name):
-    path = os.path.abspath(os.path.join(root, name))
+    root = "/srv/assets"
+    path = os.path.realpath(os.path.join(root, name))
     if os.path.commonpath([root, path]) != root:
         raise ValueError("outside root")
     return open(path).read()
@@ -110,6 +111,20 @@ def read_asset(root, name):
     assert payload["status"] == "passed"
     assert payload["counts"]["candidate_actionable"] == 0
     assert "no actionable security-boundary finding" in payload["feedback"]
+
+
+def test_review_keeps_lexical_only_boundary_as_an_open_risk(tmp_path):
+    repository, target = _repository(tmp_path, "def read_asset(root, name):\n    raise NotImplementedError\n")
+    target.write_text(SAFE_SOURCE.replace("os.path.realpath", "os.path.abspath"), encoding="utf-8")
+    payload = review_candidate_patch(repository)
+    assert payload["status"] == "review_required"
+    assert payload["counts"]["candidate_actionable"] >= 1
+
+
+def test_review_keeps_unmodeled_caller_root_as_an_open_risk(tmp_path):
+    repository, target = _repository(tmp_path, "def read_asset(root, name):\n    raise NotImplementedError\n")
+    target.write_text(SAFE_SOURCE.replace('    root = "/srv/assets"\n', ''), encoding="utf-8")
+    assert review_candidate_patch(repository)["status"] == "review_required"
 
 
 def test_review_labels_unchanged_security_risk_as_residual(tmp_path):

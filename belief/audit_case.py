@@ -276,6 +276,8 @@ def audit_case_from_finding(finding: Finding) -> AuditCase | None:
     review_priority = _review_priority(case_type, finding, hypothesis, dataflow, guarantees, missing)
     status = _case_status(case_type, finding, hypothesis, dataflow, guarantees, missing, z3_status, review_priority)
     reason = _case_reason(case_type, status, review_priority, z3_status, guarantees, missing)
+    api_model = dataflow.get("api_model") or metadata.get("api_model") or {}
+    api_model = dict(api_model) if isinstance(api_model, dict) else {}
 
     return AuditCase(
         case_id=_case_id(
@@ -287,6 +289,8 @@ def audit_case_from_finding(finding: Finding) -> AuditCase | None:
             finding.fingerprint,
             dataflow.get("source", ""),
             dataflow.get("sink", ""),
+            *_api_identity(api_model),
+            *_location_identity(dataflow.get("sink_column"), dataflow.get("source_line"), dataflow.get("source_column")),
         ),
         case_type=case_type,
         status=status,
@@ -307,6 +311,10 @@ def audit_case_from_finding(finding: Finding) -> AuditCase | None:
         unsat_core=unsat_core,
         human_next_steps=tuple(_human_next_steps(case_type, status, missing)),
         related_finding_fingerprint=finding.fingerprint,
+        metadata={
+            **({"guard_rejections": _json_safe(dataflow["guard_rejections"])} if dataflow.get("guard_rejections") else {}),
+            **({"api_model": _json_safe(api_model)} if api_model else {}),
+        },
         reason=reason,
         structured_dataflow=_structured_dataflow_from_payload(
             dataflow,
@@ -339,6 +347,8 @@ def audit_case_from_dataflow_path(path: DataFlowPath) -> AuditCase:
             "",
             path.source.expression,
             path.sink.expression,
+            *_api_identity(path.sink.metadata.get("api_model", {})),
+            *_location_identity(path.sink.column, path.source.line, path.source.column),
         ),
         case_type=case_type,
         status=status,
@@ -359,6 +369,10 @@ def audit_case_from_dataflow_path(path: DataFlowPath) -> AuditCase:
         human_next_steps=tuple(_human_next_steps(case_type, status, missing)),
         reason=reason,
         structured_dataflow=_structured_dataflow_from_path(path),
+        metadata={
+            **({"guard_rejections": [dict(item) for item in path.guard_rejections]} if path.guard_rejections else {}),
+            **({"api_model": _json_safe(path.sink.metadata["api_model"])} if path.sink.metadata.get("api_model") else {}),
+        },
     )
 
 
@@ -725,17 +739,33 @@ def _dedupe_cases(cases: Iterable[AuditCase]) -> list[AuditCase]:
     for case in cases:
         key = (
             case.case_type,
-            _norm_path(case.file),
+            str(case.file).replace("\\", "/"),
             case.line or 0,
             case.rule_id,
             case.source,
             case.sink,
+            _api_identity(case.metadata.get("api_model", {})),
+            case.structured_dataflow.get("sink", {}).get("column"),
+            case.structured_dataflow.get("source", {}).get("line"),
+            case.structured_dataflow.get("source", {}).get("column"),
         )
         if key in seen:
             continue
         seen.add(key)
         result.append(case)
     return result
+
+
+def _api_identity(model: dict) -> tuple[str, ...]:
+    return (str(model.get("canonical_name", "")), str(model.get("operand", ""))) if isinstance(model, dict) and model else ()
+
+
+def _location_identity(sink_column, source_line, source_column) -> tuple:
+    # Preserve legacy IDs for findings that have no structured positions.
+    # Newly positioned cases must distinguish calls and sources on one line.
+    if type(sink_column) is not int or sink_column < 0:
+        return ()
+    return ("position_v2", sink_column, source_line, source_column)
 
 
 def _case_id(*parts: object) -> str:
@@ -887,6 +917,8 @@ def _structured_dataflow_from_path(path: DataFlowPath) -> dict[str, Any]:
     return {
         "schema_version": STRUCTURED_DATAFLOW_SCHEMA_VERSION,
         "source": _structured_node(path.source, path.file_path),
+        "source_origins": [node.to_dict() for node in path.source_origins],
+        "source_ambiguous": path.source_ambiguous,
         "sink": _structured_node(path.sink, path.file_path),
         "ordered_nodes": [node.to_dict() for node in path.nodes],
         "ordered_edges": [edge.to_dict() for edge in path.edges],
@@ -894,6 +926,7 @@ def _structured_dataflow_from_path(path: DataFlowPath) -> dict[str, Any]:
         "guard_applicability": _json_safe(guard_applicability),
         "rejection_reason": rejection_reason,
         "truncation_reason": truncation_reason,
+        "guard_rejections": _json_safe(list(getattr(path, "guard_rejections", ()) or ())),
     }
 
 
@@ -952,6 +985,9 @@ def _structured_dataflow_from_payload(
             line=dataflow.get("source_line"),
             column=dataflow.get("source_column"),
         ),
+        **({"source_origins": _json_safe(dataflow["source_origins"])}
+           if isinstance(dataflow.get("source_origins"), list) else {}),
+        "source_ambiguous": bool(dataflow.get("source_ambiguous", False)),
         "sink": _structured_payload_endpoint(
             sink_value,
             file_path=file_path,
@@ -959,8 +995,10 @@ def _structured_dataflow_from_payload(
             column=dataflow.get("sink_column"),
         ),
         "ordered_nodes": _json_safe(nodes),
+        **({"api_model": _json_safe(dataflow["api_model"])} if isinstance(dataflow.get("api_model"), dict) else {}),
         "ordered_edges": _json_safe(edges),
         "function_context": str(dataflow.get("function") or ""),
+        "guard_rejections": _json_safe(dataflow.get("guard_rejections") or []),
         "guard_applicability": _json_safe(guard_applicability),
         "rejection_reason": str(
             dataflow.get("rejection_reason")

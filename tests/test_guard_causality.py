@@ -111,6 +111,34 @@ def _local_path_hypothesis(source: str, *, sink_line: int) -> dict:
     return hypothesis
 
 
+def test_file_read_missing_proof_uses_containment_rather_than_upload_policy():
+    source = "def read_file(name):\n    return open(name)\n"
+    hypothesis = _local_path_hypothesis(source, sink_line=2)
+    assert hypothesis["dataflow"]["path_operation"] == "read"
+    assert hypothesis["missing_guarantees"] == ["path containment proof for file read"]
+    assert hypothesis["human_next_steps"] == ["Look for missing proof: path containment proof for file read."]
+
+
+def test_file_write_keeps_existing_filename_and_storage_requirements():
+    source = "def read_file(name):\n    return open(name, 'w')\n"
+    hypothesis = _local_path_hypothesis(source, sink_line=2)
+    assert hypothesis["dataflow"]["path_operation"] == "write"
+    assert "filename allow-list or server-generated filename" in hypothesis["missing_guarantees"]
+
+
+def test_read_template_wording_does_not_raise_reportability_score():
+    old = _audit_case(case_type="path_traversal_possible", missing_guarantees=("store boundary proof", "filename allow-list or server-generated filename"))
+    new = replace(old, missing_guarantees=("path containment proof for file read",))
+    assert assess_audit_case_reportability(old).score == assess_audit_case_reportability(new).score
+
+
+def test_mined_commonpath_does_not_counterprove_an_unresolved_path():
+    source = "ROOT = '/srv/data'\ndef read_file(name):\n    candidate = os.path.join(ROOT, name)\n    if os.path.commonpath([ROOT, candidate]) != ROOT:\n        raise ValueError()\n    return open(candidate)\n"
+    hypothesis = _local_path_hypothesis(source, sink_line=6)
+    assert hypothesis["status"] != "contradicted"
+    assert not any(item["applicable"] for item in hypothesis["guard_applicability"] if item["category"] == "path_containment_guard")
+
+
 def test_login_only_is_not_a_strong_authorization_guard() -> None:
     assessment = assess_audit_case_reportability(_audit_case())
 

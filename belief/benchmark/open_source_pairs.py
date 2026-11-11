@@ -10,11 +10,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import re
 import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from importlib.metadata import PackageNotFoundError, version as distribution_version
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -22,8 +24,9 @@ from ..static_analysis_pipeline import StaticAnalysisOptions, analyze_static_tar
 
 
 OPEN_SOURCE_PAIRS_CORPUS_SCHEMA_VERSION = "belief.open_source_pairs_corpus.v1"
-OPEN_SOURCE_PAIRS_RESULT_SCHEMA_VERSION = "belief.open_source_pairs_result.v1"
-OPEN_SOURCE_PAIRS_RUNNER_VERSION = "open_source_pairs_static_v1"
+OPEN_SOURCE_PAIRS_RESULT_SCHEMA_VERSION = "belief.open_source_pairs_result.v2"
+OPEN_SOURCE_PAIRS_RUNNER_VERSION = "open_source_pairs_static_v2"
+OPEN_SOURCE_PAIRS_PROJECTION_VERSION = "belief.open_source_pairs_projection.v1"
 OPEN_SOURCE_PAIRS_REPETITIONS = 2
 
 _WARNING_STATUSES = frozenset({"actionable", "needs_review"})
@@ -191,6 +194,7 @@ def evaluate_open_source_pairs_benchmark(
     )
     started = clock()
     rows: list[dict[str, Any]] = []
+    observations: list[dict[str, Any]] = []
     for case in payload["cases"]:
         repository = _resolve_repository(root, case)
         source_blobs = {
@@ -205,6 +209,7 @@ def evaluate_open_source_pairs_benchmark(
                 analyzer=analyzer,
                 options=options,
                 clock=clock,
+                observations=observations,
             )
             for name, blobs in source_blobs.items()
         }
@@ -251,6 +256,7 @@ def evaluate_open_source_pairs_benchmark(
             "revision": normalized_revision,
             "analysis_options": options.to_dict(),
         },
+        "execution_environment": _execution_environment(),
         "boundaries": {
             "third_party_code_executed": False,
             "third_party_code_imported": False,
@@ -269,9 +275,65 @@ def evaluate_open_source_pairs_benchmark(
         "exit_code": 0 if passed else 1,
         "cases": rows,
         "duration_seconds": round(max(0.0, float(clock() - started)), 6),
+        "observability": {"schema_version": "belief.pair_observability.v1", "analyses": observations},
     }
+    result["projection_version"] = OPEN_SOURCE_PAIRS_PROJECTION_VERSION
+    result["projection_digest"] = open_source_pairs_projection_digest(result)
     result["deterministic_digest"] = _semantic_digest(result)
     return result
+
+
+def open_source_pairs_projection_digest(result: Mapping[str, Any]) -> str:
+    """Compare observed outputs independently of engine revision and environment.
+
+    Both historical v1 and current v2 results can be projected without rewriting
+    either artifact. Corpus identity, analysis options, every per-case result,
+    thresholds and outcomes remain bound; only provenance and timing differ.
+    """
+
+    if result.get("schema_version") not in {
+        "belief.open_source_pairs_result.v1", OPEN_SOURCE_PAIRS_RESULT_SCHEMA_VERSION,
+    }:
+        raise OpenSourcePairsError("unsupported open-source pairs result schema")
+    fields = (
+        "corpus", "boundaries", "case_count", "repetitions_per_variant", "metrics",
+        "thresholds", "threshold_evaluation", "status", "exit_code", "cases",
+    )
+    if any(field not in result for field in fields):
+        raise OpenSourcePairsError("incomplete open-source pairs result projection")
+    belief = result.get("belief")
+    if not isinstance(belief, Mapping) or "analysis_options" not in belief:
+        raise OpenSourcePairsError("result projection requires belief.analysis_options")
+    projection = {field: result[field] for field in fields}
+    projection["analysis_options"] = belief["analysis_options"]
+    projection["projection_version"] = OPEN_SOURCE_PAIRS_PROJECTION_VERSION
+    return _semantic_digest(projection)
+
+
+def _execution_environment() -> dict[str, Any]:
+    # Use the backend actually loaded by the engine, not just the presence of a
+    # distribution. An installed wheel and an importable native backend differ.
+    from .. import logic_ir
+
+    try:
+        installed_z3_version = distribution_version("z3-solver")
+    except PackageNotFoundError:
+        installed_z3_version = None
+    return {
+        "python": {
+            "version": platform.python_version(),
+            "implementation": platform.python_implementation(),
+        },
+        "platform": {"system": platform.system(), "machine": platform.machine()},
+        "z3": {
+            "distribution": "z3-solver",
+            "installed_version": installed_z3_version,
+            "import_available": logic_ir.Z3_AVAILABLE,
+            "runtime_version": (
+                logic_ir.z3.get_version_string() if logic_ir.Z3_AVAILABLE else None
+            ),
+        },
+    }
 
 
 def write_open_source_pairs_result(
@@ -461,10 +523,11 @@ def _evaluate_variant(
     analyzer: Analyzer,
     options: StaticAnalysisOptions,
     clock: Callable[[], float],
+    observations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     projections: list[dict[str, Any]] = []
     durations: list[float] = []
-    for _ in range(OPEN_SOURCE_PAIRS_REPETITIONS):
+    for repetition in range(OPEN_SOURCE_PAIRS_REPETITIONS):
         started = clock()
         with tempfile.TemporaryDirectory(prefix="belief-open-source-pair-") as directory:
             snapshot_root = Path(directory)
@@ -489,6 +552,14 @@ def _evaluate_variant(
                     "audit_cases": [],
                     "diagnostics": [],
                 }
+            else:
+                if observations is not None:
+                    try:
+                        detail = _analysis_observability(analysis, snapshot_root)
+                    except Exception as exc:
+                        # Diagnostic collection cannot change the detector's outcome.
+                        detail = {"collection_error": _normalized_error(exc, snapshot_root)}
+                    observations.append({"case_id": case["id"], "variant": variant, "repetition": repetition + 1, **detail})
         durations.append(round(max(0.0, float(clock() - started)), 6))
         projections.append(projection)
 
@@ -516,6 +587,63 @@ def _evaluate_variant(
         ),
         "localized_target_warning_observed_any": any(count > 0 for count in localized_counts),
         "duration_seconds": durations,
+    }
+
+
+def _analysis_observability(result: Any, snapshot_root: Path) -> dict[str, Any]:
+    def get(name, default):
+        return (
+            result.get(name, default)
+            if isinstance(result, Mapping)
+            else getattr(result, name, default)
+        )
+
+    truncations: dict[str, dict[str, int]] = {}
+    for item in _iterable(get("diagnostics", ())):
+        diagnostic = _normalize_diagnostic(item, snapshot_root)
+        code = diagnostic["code"]
+        if "truncated" in code:
+            counts = truncations.setdefault(diagnostic["file"], {})
+            counts[code] = counts.get(code, 0) + 1
+    statistics = {}
+    summaries = get("dataflow_summaries", {})
+    if isinstance(summaries, Mapping):
+        for file, summary in sorted(summaries.items()):
+            raw = (
+                summary.get("analysis_statistics", {})
+                if isinstance(summary, Mapping)
+                else getattr(summary, "analysis_statistics", {})
+            )
+            if isinstance(raw, Mapping):
+                statistics[_normalized_source_path(file, snapshot_root)] = dict(raw)
+    details = []
+    reason_counts: dict[str, int] = {}
+    total = 0
+    for case in _iterable(get("audit_cases", ())):
+        raw = _to_mapping(case)
+        structured = raw.get("structured_dataflow") or {}
+        metadata = raw.get("metadata") or {}
+        rejections = structured.get("guard_rejections") or metadata.get("guard_rejections") or []
+        for rejection in _iterable(rejections):
+            if not isinstance(rejection, Mapping):
+                continue
+            total += 1
+            reason = str(rejection.get("reason") or "unknown")
+            reason_counts[reason] = reason_counts.get(reason, 0) + 1
+            if len(details) < 128:
+                details.append(
+                    {
+                        "case_id": str(raw.get("case_id") or ""),
+                        **dict(rejection),
+                        "file": _normalized_source_path(rejection.get("file"), snapshot_root),
+                    }
+                )
+    return {
+        "truncations_by_file": truncations,
+        "analysis_statistics_by_file": statistics,
+        "guard_rejection_occurrences": reason_counts,
+        "guard_rejection_sample": sorted(details, key=_stable_json),
+        "guard_rejection_sample_truncated": total > len(details),
     }
 
 

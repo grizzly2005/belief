@@ -33,6 +33,7 @@ def destination(requested_url, storage_root):
 def test_accepts_prior_fail_closed_containment_guard() -> None:
     source = '''
 def destination(input_value, trusted_root):
+    trusted_root = "/srv/assets"
     leaf, fragment = derive_leaf(input_value)
     candidate = (Path(trusted_root) / leaf).resolve()
     if not candidate.is_relative_to(trusted_root):
@@ -41,6 +42,17 @@ def destination(input_value, trusted_root):
 '''
 
     assert scan_source(source, "paths.py") == []
+
+
+def test_caller_parameter_root_is_not_a_proven_trusted_boundary() -> None:
+    source = '''
+def destination(input_value, trusted_root):
+    candidate = (Path(trusted_root) / input_value).resolve()
+    if not candidate.is_relative_to(trusted_root):
+        raise ValueError("outside root")
+    return candidate
+'''
+    assert len(scan_source(source, "paths.py")) == 1
 
 
 def test_accepts_basename_style_leaf_sanitizer() -> None:

@@ -17,6 +17,7 @@ from .models import (
     ResourceIdentity,
     SummaryKind,
 )
+from ..path_guards import suite_terminates
 
 
 FUNCTION_SUMMARY_ANALYSIS_SCHEMA_VERSION = (
@@ -750,11 +751,7 @@ def _if_effects(
     referenced = _referenced_parameter_indices(node.test, parameters)
     if not referenced:
         return effects
-    abortive = any(
-        isinstance(item, (ast.Raise, ast.Return, ast.Break, ast.Continue))
-        for statement in node.body
-        for item in ast.walk(statement)
-    )
+    abortive = suite_terminates(node.body)
     for index in referenced:
         effects.add(
             FunctionEffect(

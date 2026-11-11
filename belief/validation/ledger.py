@@ -318,6 +318,7 @@ class ValidationProofLedger:
         max_evidence_refs: int = DEFAULT_MAX_EVIDENCE_REFS,
         max_record_bytes: int = DEFAULT_MAX_RECORD_BYTES,
         max_scope_attempts: int = DEFAULT_MAX_SCOPE_ATTEMPTS,
+        read_only: bool = False,
     ) -> None:
         if (
             max_evidence_bytes <= 0
@@ -337,6 +338,11 @@ class ValidationProofLedger:
         self.scopes_dir = self.root / "scopes" / "sha256"
         self.lock_path = self.root / ".ledger.lock"
         self._lock = threading.RLock()
+        self._read_only = read_only
+        if read_only:
+            if not self.cas_dir.is_dir() or not self.scopes_dir.is_dir():
+                raise ValidationProofLedgerError("read-only ledger must already exist")
+            return
         self.cas_dir.mkdir(parents=True, exist_ok=True)
         self.scopes_dir.mkdir(parents=True, exist_ok=True)
         with self.lock_path.open("a+b") as handle:
@@ -357,6 +363,7 @@ class ValidationProofLedger:
     ) -> dict[str, Any]:
         """Create an immutable scope manifest pinned by external authority."""
 
+        self._require_writable()
         context = self._context(context)
         authority_digest = _sha256(authority_sha256, "authority_sha256")
         timestamp = _parse_timestamp(
@@ -417,6 +424,7 @@ class ValidationProofLedger:
     ) -> AttemptHandle:
         """Persist the request and immutable attempt before a caller spawns work."""
 
+        self._require_writable()
         context = self._context(context)
         if not isinstance(plan, ValidationPlan):
             raise TypeError("validation ledger requires a canonical ValidationPlan")
@@ -551,6 +559,7 @@ class ValidationProofLedger:
     ) -> TerminalReceipt:
         """Create one terminal; proof publication is private and policy-bound."""
 
+        self._require_writable()
         if not isinstance(attempt, AttemptHandle):
             raise TypeError("finish_attempt requires an AttemptHandle")
         status = str(terminal_status or "").strip().lower()
@@ -646,6 +655,7 @@ class ValidationProofLedger:
     ) -> TerminalReceipt:
         """Authorize proof only for a response produced by the closed fixture path."""
 
+        self._require_writable()
         response_bytes = self._validate_registered_fixture_terminal(
             attempt,
             plan=plan,
@@ -674,6 +684,7 @@ class ValidationProofLedger:
     ) -> TerminalReceipt:
         """Authorize proof only through the policy-pinned audit-case contract."""
 
+        self._require_writable()
         from .audit_case_executor import (
             AUDIT_CASE_REQUEST_MEDIA_TYPE,
             AUDIT_CASE_RESPONSE_MEDIA_TYPE,
@@ -774,6 +785,7 @@ class ValidationProofLedger:
     ) -> AttemptHandle:
         """Reload one immutable attempt after restart without trusting a handle."""
 
+        self._require_writable()
         context = self._context(context)
         authority_digest = _sha256(
             expected_authority_sha256,
@@ -816,6 +828,8 @@ class ValidationProofLedger:
             snapshot_pin = str(expected_ledger_snapshot_id or "").strip().lower()
             if not _SNAPSHOT_ID_RE.fullmatch(snapshot_pin):
                 raise ValidationProofLedgerError("expected_ledger_snapshot_id is invalid")
+        if self._read_only and snapshot_pin is None:
+            raise ValidationProofLedgerError("read-only replay requires an external snapshot pin")
         materials: list[VerifiedProofMaterial] = []
         sealed_results: list[ValidationResult] = []
         unterminated_attempt_ids: tuple[str, ...] = ()
@@ -830,7 +844,8 @@ class ValidationProofLedger:
                 raise ValidationProofLedgerError(
                     "pending ledger transaction requires unpinned recovery"
                 )
-            self._recover_scope_transactions(context)
+            if not self._read_only:
+                self._recover_scope_transactions(context)
             inventory = self._load_scope_inventory(context)
             snapshot_records.append(("inventory", inventory["integrity"]["record_sha256"]))
             inventory_attempts = {
@@ -926,6 +941,12 @@ class ValidationProofLedger:
             if seen_terminals != set(inventory_terminals):
                 raise ValidationProofLedgerError("scope inventory terminal set is incomplete")
             unterminated_attempt_ids = tuple(sorted(set(attempts).difference(seen_terminals)))
+            if self._read_only and (
+                self._scope_has_pending_transactions(context)
+                or self._load_scope_inventory(context)["integrity"]["record_sha256"]
+                != inventory["integrity"]["record_sha256"]
+            ):
+                raise ValidationProofLedgerError("ledger changed during read-only replay")
 
         snapshot_id = (
             "vledger_snapshot_"
@@ -2151,6 +2172,12 @@ class ValidationProofLedger:
     @contextmanager
     def _exclusive(self):
         with self._lock:
+            if self._read_only:
+                # The reader checks an externally pinned immutable generation
+                # and pending transactions before/after reading. It never
+                # creates, writes or locks a filesystem object.
+                yield
+                return
             with self.lock_path.open("r+b") as handle:
                 if os.name == "nt":
                     import msvcrt
@@ -2170,6 +2197,10 @@ class ValidationProofLedger:
                         yield
                     finally:
                         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+    def _require_writable(self) -> None:
+        if self._read_only:
+            raise ValidationProofLedgerError("ledger was opened read-only")
 
 
 def run_registered_fixture_validation_with_ledger(

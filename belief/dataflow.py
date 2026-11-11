@@ -24,6 +24,13 @@ from .models import (
     Scope,
 )
 from .security_taxonomy import sanitizer_names, source_names
+from .path_guards import (
+    ContainmentTest, PathIdentity, classify_containment_test, describe_path,
+    path_value_name, qualified_name, root_identity, suite_terminates,
+    classify_root_trust, containment_branch_facts, shadowed_path_symbols,
+    ModulePathIndex,
+)
+from .python_api_models import PythonApiBindings, SelectedPath
 
 
 @dataclass(frozen=True)
@@ -103,6 +110,8 @@ class DataFlowPath:
     diagnostics: tuple[dict[str, Any], ...] = ()
     rejection_reason: str = ""
     truncation_reason: str = ""
+    guard_rejections: tuple[dict[str, Any], ...] = ()
+    source_attribution_ambiguous: bool = False
 
     @property
     def sink_line(self) -> int | None:
@@ -116,9 +125,20 @@ class DataFlowPath:
     def sanitized(self) -> bool:
         return bool(self.sanitizers or self.guarantees)
 
+    @property
+    def source_origins(self) -> tuple[DataFlowNode, ...]:
+        """All observed origins; the legacy singular source is not exhaustive."""
+        return _dedupe_nodes((self.source, *(node for node in self.nodes if node.kind == "source")))
+
+    @property
+    def source_ambiguous(self) -> bool:
+        return self.source_attribution_ambiguous or len(self.source_origins) > 1
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "source": self.source.expression,
+            "source_origins": [node.to_dict() for node in self.source_origins],
+            "source_ambiguous": self.source_ambiguous,
             "sink": self.sink.expression,
             "path": [node.expression for node in self.nodes],
             "nodes": [node.to_dict() for node in self.nodes],
@@ -141,6 +161,7 @@ class DataFlowPath:
             "diagnostics": [dict(item) for item in self.diagnostics],
             "rejection_reason": self.rejection_reason,
             "truncation_reason": self.truncation_reason,
+            "guard_rejections": [dict(item) for item in self.guard_rejections],
         }
 
 
@@ -156,6 +177,7 @@ class DataFlowSummary:
     variable_origins: dict[str, DataFlowNode] = field(default_factory=dict)
     functions: list[str] = field(default_factory=list)
     diagnostics: list[dict[str, Any]] = field(default_factory=list)
+    analysis_statistics: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -172,6 +194,7 @@ class DataFlowSummary:
             "paths": [path.to_dict() for path in self.paths],
             "functions": sorted(self.functions),
             "diagnostics": [dict(item) for item in self.diagnostics],
+            **({"analysis_statistics": dict(self.analysis_statistics)} if self.analysis_statistics else {}),
         }
 
 
@@ -182,6 +205,7 @@ class _SinkSpec:
     cwe: str
     required_guarantees: tuple[str, ...]
     severity: str = "high"
+    selected_path: SelectedPath | None = None
 
 
 @dataclass(frozen=True)
@@ -207,6 +231,10 @@ class _ExpressionState:
     guarantees: tuple[DataFlowNode, ...] = ()
     variables: tuple[str, ...] = ()
     confidence: float = 0.75
+    path_identity: PathIdentity | None = None
+    binding_ambiguous: bool = False
+    root_trust: str = "unknown"
+    concrete_path: bool = False
 
     @property
     def active(self) -> bool:
@@ -442,10 +470,18 @@ def dataflow_paths_for_finding(
             candidate_summaries = matches
 
     wanted = _categories_for_finding(finding)
+    metadata = finding.metadata if isinstance(finding.metadata, dict) else {}
+    wanted_api = metadata.get("api_model") if isinstance(metadata.get("api_model"), dict) else {}
+    wanted_column = metadata.get("sink_column")
     wanted_function = _finding_function_context(finding)
     explicit_sink_line = _finding_explicit_sink_line(finding)
+    extent = _finding_extent(finding)
+    if explicit_sink_line and extent and not extent[0] <= explicit_sink_line <= extent[1]:
+        # The producer's sink contradicts the operation it anchored on.
+        return []
     line = explicit_sink_line or int(finding.line or 0)
-    paths: list[DataFlowPath] = []
+    exact_paths: list[DataFlowPath] = []
+    range_paths: list[DataFlowPath] = []
     for summary in candidate_summaries:
         for path in summary.paths:
             if _norm_path(path.file_path) != _norm_path(summary.file_path):
@@ -453,6 +489,12 @@ def dataflow_paths_for_finding(
             if wanted and path.sink_category not in wanted and path.cwe not in wanted:
                 continue
             if wanted_function and not _same_function(path.function_name, wanted_function):
+                continue
+            if wanted_api:
+                actual_api = path.sink.metadata.get("api_model", {})
+                if any(wanted_api.get(key) != actual_api.get(key) for key in ("canonical_name", "operand")):
+                    continue
+            if type(wanted_column) is int and path.sink.column != wanted_column:
                 continue
             exact_sink = line > 0 and path.sink_line == line
             # Some producers anchor a finding on the def and give its extent.
@@ -467,15 +509,33 @@ def dataflow_paths_for_finding(
                 and isinstance(path.sink_line, int)
                 and 0 < finding.line <= path.sink_line <= finding.end_line
             )
-            if not exact_sink and not in_function_range:
-                continue
-            paths.append(path)
+            if exact_sink:
+                exact_paths.append(path)
+            elif in_function_range:
+                range_paths.append(path)
+    # A located sink outranks the enclosing extent. Within the chosen anchor,
+    # several distinct sink operations are ambiguous: proximity to a def line
+    # or to a shared line is not evidence of which operation was reported.
+    paths = exact_paths or range_paths
+    if len({_sink_identity(path) for path in paths}) != 1:
+        return []
+    # Several sources reaching the same sink stay attached; the unsanitized
+    # one is reported first and path_count discloses the others.
     return sorted(paths, key=lambda path: (
-        0 if line and path.sink_line == line else 1,
-        abs((path.sink_line or 0) - line) if line else 0,
         0 if not path.sanitized else 1,
         _path_sort_key(path),
     ))
+
+
+def _finding_extent(finding: Finding) -> tuple[int, int] | None:
+    start, end = finding.line, finding.end_line
+    if type(start) is int and type(end) is int and 0 < start < end:
+        return start, end
+    return None
+
+
+def _sink_identity(path: DataFlowPath) -> tuple[Any, ...]:
+    return (path.sink.line, path.sink.column, path.sink.expression, path.sink.variable)
 
 
 def _finding_function_context(finding: Finding) -> str:
@@ -556,9 +616,66 @@ class _LocalDataFlowAnalyzer:
         self._statement_order = 0
         self._current_statement_order = 0
         self._diagnostic_keys: set[tuple[Any, ...]] = set()
+        self._global_path_state: dict[str, _ExpressionState] = {}
+        self._path_binding_nodes = 0
+        self._path_binding_budget = 4096
+        self._path_bindings_incomplete = False
+        self._statement_contexts: dict[int, tuple[str, ...]] = {}
+        self._current_guard_context: tuple[str, ...] | None = None
+        self._guard_observations: dict[str, list[dict[str, Any]]] = {}
+        self._sink_guard_contexts: dict[tuple[str, str], tuple[Any, ...]] = {}
+        self._guard_inspection_nodes = 0
+        self._guard_comparisons = 0
+        self._guard_observations_truncated = False
+        self._guard_observation_count = 0
+        self._module_path_shadows: set[str] = set()
+        self._function_path_shadows: dict[str, set[str]] = {}
 
     def analyze(self, module_ast: ast.AST) -> DataFlowSummary:
+        self._api_bindings = PythonApiBindings(module_ast)
+        if not self._api_bindings.complete:
+            from .semantic.models import AnalysisGap
+
+            gap = AnalysisGap(
+                code="api_binding_index_truncated",
+                reason="Python API binding index exhausted its independent budget",
+                stage="python_api_index", file=self.filename,
+                limit_name="max_index_nodes", limit_value=self._api_bindings.max_nodes,
+                observed_value=self._api_bindings.nodes_visited,
+            )
+            self.summary.diagnostics.append(
+                {"reason": "api_binding_index_truncated_max_nodes", "analysis_gap": gap.to_dict()}
+            )
         self.return_models = self._collect_return_models(module_ast)
+        module_index = ModulePathIndex(module_ast, self._source_kind, self._path_binding_budget)
+        self._module_path_shadows = module_index.shadowed
+        self._path_binding_nodes = module_index.nodes_visited
+        self._path_bindings_incomplete = not module_index.complete
+        self._index_statement_contexts(getattr(module_ast, "body", []))
+        # Module bindings are consulted only for root identity/provenance. They
+        # do not become new source-to-sink flows or execute module code.
+        for name, item in module_index.bindings.items():
+            binding = DataFlowNode(
+                item.revision, "variable", name, variable=name, function_name="<module>"
+            )
+            self._global_path_state[name] = _ExpressionState(
+                nodes=(binding,), path_identity=item.identity, root_trust=item.trust
+            )
+        if not module_index.complete:
+            from .semantic.models import AnalysisGap
+
+            gap = AnalysisGap(
+                code="path_binding_index_truncated",
+                reason="Module path binding index exhausted its independent budget",
+                stage="path_root_index",
+                file=self.filename,
+                limit_name="max_index_nodes",
+                limit_value=self._path_binding_budget,
+                observed_value=self._path_binding_nodes,
+            )
+            self.summary.diagnostics.append(
+                {"reason": "path_binding_index_truncated_max_nodes", "analysis_gap": gap.to_dict()}
+            )
         for node in getattr(module_ast, "body", []):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self.summary.functions.append(node.name)
@@ -569,6 +686,13 @@ class _LocalDataFlowAnalyzer:
                         function_name = f"{node.name}.{child.name}"
                         self.summary.functions.append(function_name)
                         self._analyze_function(child, function_name=function_name)
+        self.summary.diagnostics.extend(self._api_bindings.rejections.values())
+        if not self._api_bindings.rejections_complete:
+            self.summary.diagnostics.append({"reason": "sink_model_unresolved_observations_truncated", "limit": 128})
+        self.summary.paths = [
+            replace(path, guard_rejections=self._guard_rejections_for_path(path))
+            for path in self.summary.paths
+        ]
         diagnostics = tuple(dict(item) for item in self.summary.diagnostics)
         truncation_reason = next(
             (
@@ -589,7 +713,214 @@ class _LocalDataFlowAnalyzer:
             ),
             key=_path_sort_key,
         )
+        self.summary.analysis_statistics = {
+            "api_binding_nodes_visited": self._api_bindings.nodes_visited,
+            "api_binding_node_budget": self._api_bindings.max_nodes,
+            "api_bindings_complete": self._api_bindings.complete,
+            "api_rejections_recorded": len(self._api_bindings.rejections),
+            "api_rejections_complete": self._api_bindings.rejections_complete,
+            "dataflow_nodes_visited": self._visited_nodes,
+            "dataflow_node_budget": self.max_nodes,
+            "path_binding_nodes_visited": self._path_binding_nodes,
+            "path_binding_node_budget": self._path_binding_budget,
+            "path_bindings_complete": not self._path_bindings_incomplete,
+            "guard_nodes_inspected": self._guard_inspection_nodes,
+            "guard_comparisons": self._guard_comparisons,
+            "guard_observation_count": self._guard_observation_count,
+            "guard_observations_complete": not self._guard_observations_truncated,
+        }
         return self.summary
+
+    def _index_statement_contexts(self, statements, context=(), depth=0) -> None:
+        # Syntactic parent tags only, not another CFG or another AST parse.
+        if depth > 32:
+            return
+        for statement in statements:
+            if len(self._statement_contexts) >= 8192:
+                return
+            self._statement_contexts[id(statement)] = context
+            if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self._index_statement_contexts(statement.body, (), depth + 1)
+                continue
+            for field_name in ("body", "orelse", "finalbody"):
+                children = getattr(statement, field_name, ())
+                if children:
+                    tag = f"{statement.lineno}:{statement.col_offset}:{field_name}"
+                    self._index_statement_contexts(children, (*context, tag), depth + 1)
+            for index, handler in enumerate(getattr(statement, "handlers", ())):
+                tag = f"{statement.lineno}:{statement.col_offset}:handler:{index}"
+                self._index_statement_contexts(handler.body, (*context, tag), depth + 1)
+
+    def _observe_guard(
+        self, statement, match, state, function, reasons=(), guarantee_id=""
+    ) -> None:
+        if self._guard_observation_count >= 1024:
+            self._guard_observations_truncated = True
+            return
+        observations = self._guard_observations.setdefault(function, [])
+        if len(observations) >= 256:
+            self._guard_observations_truncated = True
+            self._diagnose("guard_observability_truncated", function=function)
+            return
+        name = path_value_name(match.value)
+        current = state.get(name, _ExpressionState())
+        root_state = self._path_binding(path_value_name(match.root), state)
+        from .semantic.models import FlowState, ResourceIdentity
+
+        trust = self._root_trust(match.root, state, function)
+        root_fact = FlowState(
+            property="path.root_trust",
+            value=trust,
+            resource=ResourceIdentity(
+                kind="path_root",
+                symbol=path_value_name(match.root) or "<unnamed>",
+                context=function,
+            ),
+            provenance=("local_ast_binding",),
+        )
+        self._guard_observation_count += 1
+        observations.append(
+            {
+                "schema": "guard_rejection.v1",
+                "guard_id": _stable_id(
+                    self.filename, function, statement.lineno, statement.col_offset, "guard"
+                ),
+                "file": self.filename,
+                "function": function,
+                "guard": _source_segment(statement.test, self.source_code),
+                "line": getattr(match.call, "lineno", None),
+                "column": getattr(match.call, "col_offset", None),
+                "value": name,
+                "root": _source_segment(match.root, self.source_code),
+                "root_source": root_state.source.expression if root_state.source else "",
+                "root_source_kind": root_state.source.metadata.get("source_type", "")
+                if root_state.source
+                else "",
+                "root_trust": root_fact.to_dict(),
+                "check_kind": match.kind,
+                "containment_mode": current.path_identity.normalization
+                if current.path_identity
+                else "",
+                "safe_suite": f"{statement.lineno}:{statement.col_offset}:"
+                + ("body" if match.contained_if_true else "orelse"),
+                "unsafe_terminates": suite_terminates(
+                    statement.orelse if match.contained_if_true else statement.body
+                ),
+                "contained_if_true": match.contained_if_true,
+                "reasons": tuple(dict.fromkeys(reasons)),
+                "binding_revision": _binding_revision(current),
+                "guarantee_id": guarantee_id,
+                "context": self._statement_contexts.get(id(statement)),
+            }
+        )
+
+    def _guard_rejections_for_path(self, path: DataFlowPath) -> tuple[dict[str, Any], ...]:
+        if path.sink_category != "path":
+            return ()
+        sink_name, revision, context = self._sink_guard_contexts.get(
+            (path.sink.node_id, path.source.node_id),
+            ("", "", None),
+        )
+        applicable = {node.node_id for node in path.guarantees}
+        rejections = []
+        for observation in self._guard_observations.get(path.function_name, ()):
+            if self._guard_comparisons >= 16384 or len(rejections) >= 32:
+                self._guard_observations_truncated = True
+                self._diagnose("guard_observability_truncated", function=path.function_name)
+                break
+            self._guard_comparisons += 1
+            reasons = list(observation["reasons"])
+            is_applied = observation["guarantee_id"] in applicable
+            if is_applied and not reasons:
+                continue
+            line = observation["line"]
+            if line is not None and path.sink_line is not None and line > path.sink_line:
+                if context is None or observation["context"] != context:
+                    continue  # Line order in sibling/nested suites is not execution order.
+                reasons.insert(0, "post_sink")
+            elif not is_applied and observation["value"] != sink_name:
+                reasons.insert(0, "other_value")
+            elif not is_applied and observation["binding_revision"] != revision:
+                reasons.insert(0, "value_reassigned")
+            elif not reasons:
+                reasons.append("not_dominating")
+            rejection = {
+                key: value
+                for key, value in observation.items()
+                if key
+                not in {
+                    "reasons",
+                    "context",
+                    "guarantee_id",
+                    "safe_suite",
+                    "unsafe_terminates",
+                    "contained_if_true",
+                }
+            } | {
+                "reason": reasons[0],
+                "reasons": list(dict.fromkeys(reasons)),
+                "sink_line": path.sink_line,
+            }
+            root_kind = observation["root_trust"]["value"]
+            same_value = (
+                observation["value"] == sink_name and observation["binding_revision"] == revision
+            )
+            parent = observation["context"]
+            in_parent = (
+                context is not None and parent is not None and context[: len(parent)] == parent
+            )
+            in_safe_branch = in_parent and context[: len(parent) + 1] == (
+                *parent,
+                observation["safe_suite"],
+            )
+            past_rejection = in_parent and observation["unsafe_terminates"] and context == parent
+            root_only = set(reasons) <= {
+                "root_tainted",
+                "root_parameter_unknown",
+                "root_trust_unknown",
+                "root_configuration_assumption",
+            }
+            if (
+                same_value
+                and root_only
+                and observation["containment_mode"] == "resolved"
+                and root_kind in {"parameter_unknown", "configuration", "unknown"}
+                and (in_safe_branch or past_rejection)
+            ):
+                from .semantic.models import FlowState, GuardEffect, ResourceIdentity
+
+                resource = ResourceIdentity(
+                    kind="path_value", symbol=sink_name, context=path.function_name
+                )
+                effect = GuardEffect(
+                    guard_id=observation["guard_id"],
+                    effect="conditional_containment",
+                    resource=resource,
+                    state_property="path.contained_in_root",
+                    state_value="true",
+                    branch="true" if observation["contained_if_true"] else "false",
+                    dominates_sink=True,
+                    line=line,
+                    file=path.file_path,
+                    function=path.function_name,
+                )
+                required = FlowState(
+                    property="path.root_trust",
+                    value="required",
+                    resource=ResourceIdentity(
+                        kind="path_root",
+                        symbol=observation["root"] or "<unnamed>",
+                        context=path.function_name,
+                    ),
+                    provenance=("caller_or_manual_model_required",),
+                )
+                rejection["conditional_containment"] = {
+                    "effect": effect.to_dict(),
+                    "preconditions": [required.to_dict()],
+                    "credited": False,
+                }
+            rejections.append(rejection)
+        return tuple(rejections)
 
     def _collect_return_models(self, module_ast: ast.AST) -> dict[str, _ReturnModel]:
         functions = [
@@ -674,7 +1005,15 @@ class _LocalDataFlowAnalyzer:
     ) -> None:
         state: dict[str, _ExpressionState] = {}
         function = function_name or node.name
-        for arg in list(node.args.posonlyargs) + list(node.args.args) + list(node.args.kwonlyargs):
+        self._function_path_shadows[function] = shadowed_path_symbols(node.body)
+        arguments = list(node.args.posonlyargs) + list(node.args.args) + list(node.args.kwonlyargs)
+        is_method = function_name is not None and "." in function_name
+        is_static = any(qualified_name(decorator) == "staticmethod" for decorator in node.decorator_list)
+        for index, arg in enumerate(arguments):
+            # A bound instance/class is not itself an external input. Explicit
+            # framework sources on its attributes are still recognized below.
+            if is_method and not is_static and index == 0 and arg.arg in {"self", "cls"}:
+                continue
             source = self._make_node(
                 "source",
                 arg.arg,
@@ -689,6 +1028,7 @@ class _LocalDataFlowAnalyzer:
                 nodes=(source,),
                 variables=(arg.arg,),
                 confidence=0.55,
+                root_trust="parameter_unknown",
             )
             self.summary.variable_origins[arg.arg] = source
 
@@ -703,6 +1043,7 @@ class _LocalDataFlowAnalyzer:
     ) -> None:
         self._statement_order += 1
         self._current_statement_order = self._statement_order
+        self._current_guard_context = self._statement_contexts.get(id(stmt))
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
             nested_name = f"{function}.{stmt.name}"
             self.summary.functions.append(nested_name)
@@ -729,13 +1070,30 @@ class _LocalDataFlowAnalyzer:
 
         if isinstance(stmt, ast.AugAssign):
             self._scan_expr_for_sinks(stmt.value, state, function)
-            target_name = _expr_name(stmt.target)
-            if target_name and target_name in state:
-                self._assign_target(stmt.target, state[target_name], state, function, getattr(stmt, "lineno", None))
+            left = self._eval_expr(stmt.target, state, function)
+            right = self._eval_expr(stmt.value, state, function)
+            changed = _combine_states(left, right)
+            self._assign_target(stmt.target, replace(changed, path_identity=None), state, function, getattr(stmt, "lineno", None))
             return
 
         if isinstance(stmt, ast.Expr):
             self._scan_expr_for_sinks(stmt.value, state, function)
+            call = stmt.value
+            if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                    and call.func.attr in {"append", "extend", "insert", "update", "setdefault",
+                                           "add", "discard", "remove", "pop", "clear", "sort", "reverse"}):
+                receiver = path_value_name(call.func.value)
+                if receiver and receiver in state:
+                    incoming = self._eval_expr(call, state, function)
+                    for name, binding in list(state.items()):
+                        if name == receiver or receiver in binding.variables:
+                            combined = _combine_states(binding, incoming)
+                            state[name] = replace(
+                                combined, binding_ambiguous=True, path_identity=None,
+                                sanitizers=(), guarantees=(),
+                                nodes=tuple(n for n in combined.nodes if n.kind not in {"sanitizer", "guarantee"}),
+                            )
+                    self._diagnose("mutation_source_attribution_incomplete", function=function, line=stmt.lineno)
             return
 
         if isinstance(stmt, ast.Return):
@@ -766,25 +1124,27 @@ class _LocalDataFlowAnalyzer:
             )
             if control_expression is not None:
                 self._scan_expr_for_sinks(control_expression, state, function)
-            enforced_guards = (
-                self._enforced_commonpath_guards(stmt, state, function)
+            containments = (
+                self._containment_guards(stmt, state, function)
                 if isinstance(stmt, ast.If)
                 else ()
             )
             branch_states: list[dict[str, _ExpressionState]] = []
-            for branch in (list(stmt.body), list(stmt.orelse)):
+            all_branch_states: list[dict[str, _ExpressionState]] = []
+            for index, branch in enumerate((list(stmt.body), list(stmt.orelse))):
                 branch_state = dict(state)
+                for containment in containments:
+                    match, variable, guarantee = containment
+                    if match.contained_if_true == (index == 0):
+                        branch_state[variable] = _with_flow_node(branch_state[variable], guarantee)
                 for child in branch:
                     self._process_stmt(child, branch_state, function)
-                branch_states.append(branch_state)
-            self._merge_control_flow_states(state, branch_states)
-            for variable, expected_nodes, guarantee in enforced_guards:
-                current = state.get(variable)
-                if current is None:
-                    continue
-                if tuple(node.node_id for node in current.nodes) != expected_nodes:
-                    continue
-                state[variable] = _with_flow_node(current, guarantee)
+                    if suite_terminates([child]):
+                        break
+                all_branch_states.append(branch_state)
+                if not isinstance(stmt, ast.If) or not suite_terminates(branch):
+                    branch_states.append(branch_state)
+            self._merge_control_flow_states(state, branch_states or all_branch_states)
             return
 
         if isinstance(stmt, ast.Try):
@@ -816,6 +1176,12 @@ class _LocalDataFlowAnalyzer:
     ) -> None:
         target_names = _target_names(target)
         for target_name in target_names:
+            if isinstance(target, (ast.Subscript, ast.Attribute)):
+                expr_state = _combine_states(state.get(target_name, _ExpressionState()), expr_state)
+                expr_state = replace(
+                    expr_state, binding_ambiguous=True, sanitizers=(), guarantees=(),
+                    nodes=tuple(n for n in expr_state.nodes if n.kind not in {"sanitizer", "guarantee"}),
+                )
             target_node = self._make_node(
                 "variable",
                 target_name,
@@ -845,6 +1211,67 @@ class _LocalDataFlowAnalyzer:
         depth: int = 0,
         call_stack: tuple[str, ...] = (),
     ) -> _ExpressionState:
+        result = self._eval_expr_inner(node, state, function, depth=depth, call_stack=call_stack)
+        identity = describe_path(
+            node,
+            lambda name: self._path_binding(name, state).path_identity,
+            lambda name: self._path_symbol_version(name, state, function),
+        )
+        # A predicate protects the checked value, not any later path assembled
+        # from it. Only aliases and representation-preserving wrappers retain it.
+        preserves_value = (
+            isinstance(node, ast.Name)
+            or (isinstance(node, ast.Attribute) and path_value_name(node) in state)
+            or (
+                isinstance(node, ast.Call)
+                and len(node.args) == 1
+                and not node.keywords
+                and qualified_name(node.func) in {"str", "os.fspath", "Path", "pathlib.Path"}
+            )
+        )
+        if not preserves_value:
+            result = _without_containment(result)
+        trust = self._root_trust(node, state, function) if node is not None else "unknown"
+        concrete_path = node is not None and self._api_bindings.is_concrete_path(
+            node, lambda name: state.get(name, _ExpressionState()).concrete_path
+        )
+        return replace(result, path_identity=identity, root_trust=trust, concrete_path=concrete_path)
+
+    def _path_symbol_version(self, name: str, state, function: str) -> str:
+        if name in self._module_path_shadows or name in self._function_path_shadows.get(
+            function, ()
+        ):
+            return "shadowed"
+        return _binding_revision(self._path_binding(name, state))
+
+    def _root_trust(self, node: ast.AST, state, function: str) -> str:
+        def lookup(name):
+            binding = state.get(name, self._global_path_state.get(name))
+            return (
+                binding.root_trust
+                if binding is not None and not binding.binding_ambiguous
+                else ("unknown" if binding is not None else None)
+            )
+
+        return classify_root_trust(
+            node,
+            lookup,
+            self._source_kind,
+            lambda name: self._path_symbol_version(name, state, function),
+        )
+
+    def _path_binding(self, name: str, state: dict[str, _ExpressionState]) -> _ExpressionState:
+        return state.get(name, self._global_path_state.get(name, _ExpressionState()))
+
+    def _eval_expr_inner(
+        self,
+        node: ast.AST | None,
+        state: dict[str, _ExpressionState],
+        function: str,
+        *,
+        depth: int = 0,
+        call_stack: tuple[str, ...] = (),
+    ) -> _ExpressionState:
         if node is None:
             return _ExpressionState()
         if depth > self.max_depth:
@@ -865,6 +1292,11 @@ class _LocalDataFlowAnalyzer:
                 self._record_use(node.id, line, function, getattr(node, "col_offset", None))
                 return state[node.id]
             return _ExpressionState()
+
+        if isinstance(node, (ast.Attribute, ast.Subscript)):
+            binding = _expr_name(node)
+            if binding and binding in state:
+                return state[binding]
 
         source_kind = self._source_kind(node)
         if source_kind:
@@ -1009,7 +1441,9 @@ class _LocalDataFlowAnalyzer:
             # method (for example ``tainted_path.resolve()``), but it is not an
             # argument to a sink such as ``file.open()``.  Sink arguments are
             # evaluated independently by ``_sink_argument_states``.
-            if self._sink_spec(node) is not None:
+            if self._sink_spec(node) is not None or (
+                isinstance(node.func, ast.Attribute) and node.func.attr == "open"
+            ):
                 return arg_state
             return transform_state
 
@@ -1055,18 +1489,41 @@ class _LocalDataFlowAnalyzer:
         state: dict[str, _ExpressionState],
         function: str,
     ) -> None:
+        paths = self._api_bindings.select_paths(
+            call, lambda name: state.get(name, _ExpressionState()).concrete_path
+        )
+        if paths:
+            name = _call_name(call) or ""
+            if self.extra_sinks and not any(pattern in name.lower() for pattern in self.extra_sinks):
+                return
+            for selected in paths:
+                required = (
+                    ("path.is_within_store",) if selected.operation == "read"
+                    else ("storage.path.enforces_store_boundary", "path.is_within_store", "filename.matches_allowed_pattern")
+                )
+                self._record_sink_path(call, state, function, _SinkSpec(
+                    name=name, category="path", cwe="CWE-22",
+                    required_guarantees=required, selected_path=selected,
+                ))
+            return
         spec = self._sink_spec(call)
         if spec is None:
             return
+        self._record_sink_path(call, state, function, spec)
 
+    def _record_sink_path(self, call, state, function, spec: _SinkSpec) -> None:
         line = getattr(call, "lineno", None)
         call_expr = _source_segment(call, self.source_code)
         sink = self._make_node(
             "sink",
             call_expr,
             line,
+            variable=spec.selected_path.role if spec.selected_path else "",
             function_name=function,
-            metadata={"sink_name": spec.name, "category": spec.category, "cwe": spec.cwe},
+            metadata={"sink_name": spec.name, "category": spec.category, "cwe": spec.cwe,
+                      **({"path_operation": spec.selected_path.operation,
+                          "api_model": spec.selected_path.metadata()}
+                         if spec.selected_path else {})},
             column=getattr(call, "col_offset", None),
         )
 
@@ -1080,6 +1537,16 @@ class _LocalDataFlowAnalyzer:
                 continue
             guarantees = _dedupe_nodes((*expr_state.guarantees, *call_guarantees))
             source = expr_state.source
+            value = call.args[0] if call.args else next(
+                (keyword.value for keyword in call.keywords if keyword.arg in {"file", "filename", "path"}),
+                call.func.value if isinstance(call.func, ast.Attribute) else None,
+            )
+            if spec.selected_path is not None:
+                value = spec.selected_path.expression
+            self._sink_guard_contexts[(sink.node_id, source.node_id)] = (
+                path_value_name(value) if value is not None else "",
+                _binding_revision(expr_state), self._current_guard_context,
+            )
             nodes = _dedupe_nodes((*expr_state.nodes, *call_guarantees, sink))
             edges = _edges_for_nodes(nodes)
             missing = _missing_for_sink(spec, expr_state.sanitizers, guarantees)
@@ -1099,6 +1566,7 @@ class _LocalDataFlowAnalyzer:
                 review_priority=_review_priority(spec, missing, guarantees, expr_state.sanitizers),
                 sink_category=spec.category,
                 cwe=spec.cwe,
+                source_attribution_ambiguous=expr_state.binding_ambiguous,
                 diagnostics=tuple(dict(item) for item in self.summary.diagnostics),
                 truncation_reason=next(
                     (
@@ -1117,6 +1585,8 @@ class _LocalDataFlowAnalyzer:
         state: dict[str, _ExpressionState],
         function: str,
     ) -> list[_ExpressionState]:
+        if spec.selected_path is not None:
+            return [self._eval_expr(spec.selected_path.expression, state, function)]
         if spec.category == "query":
             return [
                 self._eval_expr(kw.value, state, function)
@@ -1146,22 +1616,6 @@ class _LocalDataFlowAnalyzer:
                 category="query",
                 cwe="CWE-639",
                 required_guarantees=("query.scoped_to_current_source", "query.scoped_to_current_user"),
-                severity="high",
-            )
-        if lowered in {"open", "builtins.open"} or lowered.endswith(".open"):
-            return _SinkSpec(
-                name=name,
-                category="path",
-                cwe="CWE-22",
-                required_guarantees=("storage.path.enforces_store_boundary", "path.is_within_store", "filename.matches_allowed_pattern"),
-                severity="high",
-            )
-        if lowered in {"os.remove", "os.unlink", "shutil.rmtree"}:
-            return _SinkSpec(
-                name=name,
-                category="path",
-                cwe="CWE-22",
-                required_guarantees=("path.is_within_store", "filename.matches_allowed_pattern"),
                 severity="high",
             )
         if lowered in {"os.system", "os.popen"}:
@@ -1205,41 +1659,132 @@ class _LocalDataFlowAnalyzer:
                     ))
         return tuple(guarantees)
 
-    def _enforced_commonpath_guards(
+    def _containment_guards(
         self,
         statement: ast.If,
         state: dict[str, _ExpressionState],
         function: str,
-    ) -> tuple[tuple[str, tuple[str, ...], DataFlowNode], ...]:
-        match = _rejecting_commonpath_check(statement)
-        if match is None:
+    ) -> tuple[tuple[ContainmentTest, str, DataFlowNode], ...]:
+        matches = containment_branch_facts(
+            statement.test, lambda name: self._path_symbol_version(name, state, function)
+        )
+        if not matches:
+            pending = [statement.test]
+            seen_calls = set()
+            while pending and self._guard_inspection_nodes < 8192:
+                node = pending.pop()
+                self._guard_inspection_nodes += 1
+                candidate = classify_containment_test(node)
+                if candidate is not None and id(candidate.call) not in seen_calls:
+                    seen_calls.add(id(candidate.call))
+                    reasons = [
+                        "bool_composition"
+                        if isinstance(statement.test, (ast.BoolOp, ast.UnaryOp))
+                        else "unsupported_condition"
+                    ]
+                    reasons.extend(self._guard_refusal_reasons(candidate, state, function))
+                    self._observe_guard(statement, candidate, state, function, reasons)
+                pending.extend(reversed(list(ast.iter_child_nodes(node))))
+            if pending:
+                self._guard_observations_truncated = True
+                self._diagnose("guard_observability_truncated", function=function)
             return ()
-        call, checked_expressions = match
-        guards: list[tuple[str, tuple[str, ...], DataFlowNode]] = []
-        for checked_expression in checked_expressions:
-            variable = _direct_guard_target_name(checked_expression)
-            current = state.get(variable) if variable else None
-            if current is None or current.source is None:
-                continue
-            guarantee = self._make_node(
-                "guarantee",
-                "path.is_within_store == true",
-                getattr(call, "lineno", None),
-                variable=variable,
-                function_name=function,
-                metadata={
-                    "call_name": _call_name(call),
-                    "guard_condition": _source_segment(statement.test, self.source_code),
-                    "result_used": True,
-                },
-                column=getattr(call, "col_offset", None),
+        return tuple(
+            result
+            for match in matches
+            if (result := self._resolved_containment_guard(statement, match, state, function))
+            is not None
+        )
+
+    def _resolved_containment_guard(self, statement, match, state, function):
+        reasons = self._guard_refusal_reasons(match, state, function)
+        if reasons:
+            self._observe_guard(statement, match, state, function, reasons)
+            return None
+        variable = path_value_name(match.value)
+        current = state[variable]
+        root = root_identity(
+            match.root, lambda name: _binding_revision(self._path_binding(name, state))
+        )
+        mode = current.path_identity.normalization
+        guarantee = self._make_node(
+            "guarantee",
+            "path.is_within_store == true",
+            getattr(match.call, "lineno", None),
+            variable=variable,
+            function_name=function,
+            metadata={
+                "call_name": _call_name(match.call),
+                "guard_condition": _source_segment(statement.test, self.source_code),
+                "result_used": True,
+                "containment_mode": mode,
+                "root": _source_segment(match.root, self.source_code),
+                "root_identity": root,
+                "check_kind": match.kind,
+                "contained_if_true": match.contained_if_true,
+                "residual_risks": ["path.symlink_resolution_not_proven"]
+                if mode == "lexical"
+                else [],
+            },
+            column=getattr(match.call, "col_offset", None),
+        )
+        self._observe_guard(
+            statement,
+            match,
+            state,
+            function,
+            ("lexical_only",) if mode == "lexical" else (),
+            guarantee.node_id,
+        )
+        return match, variable, guarantee
+
+    def _guard_refusal_reasons(self, match: ContainmentTest, state, function) -> list[str]:
+        current = state.get(path_value_name(match.value))
+        root_name = path_value_name(match.root)
+        root_state = self._path_binding(root_name, state)
+        root = root_identity(
+            match.root, lambda name: _binding_revision(self._path_binding(name, state))
+        )
+        reasons = []
+        if (
+            match.kind == "commonpath"
+            and self._path_symbol_version(
+                qualified_name(match.call.func).split(".", 1)[0], state, function
             )
-            guards.append((
-                variable,
-                tuple(node.node_id for node in current.nodes),
-                guarantee,
-            ))
-        return tuple(guards)
+            != "unbound"
+        ):
+            reasons.append("path_namespace_shadowed")
+        if current is None or current.source is None:
+            reasons.append("value_not_tracked")
+        if current is not None and current.binding_ambiguous:
+            reasons.append("value_ambiguous")
+        identity = current.path_identity if current is not None else None
+        if identity is None or not identity.normalization:
+            reasons.append("not_normalized")
+        if not root:
+            reasons.append("root_unbound")
+        elif identity is not None and identity.root != root:
+            same_symbol = bool(
+                root_name and identity.root and identity.root.startswith(root_name + "@")
+            )
+            reasons.append("root_reassigned" if same_symbol else "other_root")
+        trust = self._root_trust(match.root, state, function)
+        if trust == "parameter_unknown":
+            reasons.append("root_parameter_unknown")
+        elif trust == "configuration":
+            reasons.append("root_configuration_assumption")
+        elif trust == "unknown":
+            reasons.append("root_trust_unknown")
+        elif trust == "remote_demonstrated" and "root_tainted" not in reasons:
+            # A demonstrated attacker-controlled root is the primary refusal
+            # even when combining it with another input also makes the value
+            # ambiguous. Retain every secondary diagnostic below it.
+            reasons.insert(0, "root_tainted")
+        if root_state.binding_ambiguous:
+            reasons.append("root_ambiguous")
+        if self._path_bindings_incomplete and root_name and root_name not in state:
+            reasons.append("root_index_incomplete")
+        return reasons
 
     def _select_return_argument_state(
         self,
@@ -1365,7 +1910,28 @@ class _LocalDataFlowAnalyzer:
                 for candidate in active
                 if not candidate.sanitizers and not candidate.guarantees
             ]
-            state[name] = (unsanitized or active)[0]
+            selected = (unsanitized or active)[0]
+            origins = _dedupe_nodes(
+                node for candidate in active for node in candidate.nodes if node.kind == "source"
+            )
+            if len(origins) > 1:
+                selected = replace(
+                    selected,
+                    nodes=_dedupe_nodes((*origins, *(node for node in selected.nodes
+                        if node.kind not in {"source", "sanitizer", "guarantee"}))),
+                    sanitizers=(), guarantees=(),
+                )
+            versions = {_binding_revision(candidate) for candidate in candidates}
+            ambiguous = len(candidates) != len(branches) or len(versions) != 1 or any(candidate.binding_ambiguous for candidate in candidates)
+            common_guards = set.intersection(*(set(node.node_id for node in candidate.guarantees) for candidate in candidates))
+            if any(node.metadata.get("check_kind") and node.node_id not in common_guards for node in selected.guarantees):
+                selected = _without_containment(selected)
+            identities = {candidate.path_identity for candidate in candidates}
+            state[name] = replace(
+                selected, binding_ambiguous=ambiguous,
+                path_identity=selected.path_identity if not ambiguous and len(identities) == 1 else None,
+                concrete_path=len(candidates) == len(branches) and all(candidate.concrete_path for candidate in candidates),
+            )
 
     def _walk_expression(self, node: ast.AST, function: str) -> Iterable[ast.AST]:
         stack: list[tuple[ast.AST, int]] = [(node, 0)]
@@ -1495,7 +2061,11 @@ class _LocalDataFlowAnalyzer:
                 path.function_name,
                 path.source.expression,
                 path.sink.expression,
+                path.sink.variable,
                 path.sink_line,
+                path.sink.column,
+                path.source_line,
+                path.source.column,
                 tuple(node.expression for node in path.nodes),
             )
             if key in seen:
@@ -1508,6 +2078,8 @@ class _LocalDataFlowAnalyzer:
 def _path_to_hypothesis_payload(path: DataFlowPath) -> dict[str, Any]:
     return {
         "source": path.source.expression,
+        "source_origins": [node.to_dict() for node in path.source_origins],
+        "source_ambiguous": path.source_ambiguous,
         "sink": path.sink.expression,
         "path": [node.expression for node in path.nodes],
         "nodes": [node.to_dict() for node in path.nodes],
@@ -1526,11 +2098,14 @@ def _path_to_hypothesis_payload(path: DataFlowPath) -> dict[str, Any]:
         "source_column": path.source.column,
         "sink_column": path.sink.column,
         "sink_category": path.sink_category,
+        **({"api_model": dict(path.sink.metadata["api_model"])} if "api_model" in path.sink.metadata else {}),
+        **({"path_operation": path.sink.metadata["path_operation"]} if "path_operation" in path.sink.metadata else {}),
         "cwe": path.cwe,
         "diagnostics": [dict(item) for item in path.diagnostics],
         "rejection_reason": path.rejection_reason,
         "truncation_reason": path.truncation_reason,
         "reason": path.rejection_reason or path.truncation_reason,
+        "guard_rejections": [dict(item) for item in path.guard_rejections],
     }
 
 
@@ -1571,7 +2146,7 @@ def _missing_for_sink(
     sanitizers: tuple[DataFlowNode, ...],
     guarantees: tuple[DataFlowNode, ...],
 ) -> tuple[str, ...]:
-    guarantee_text = " ".join(node.expression.lower() for node in guarantees)
+    guarantee_text = " ".join(node.expression.lower() for node in guarantees if node.metadata.get("containment_mode") != "lexical")
     sanitizer_text = " ".join(node.expression.lower() for node in sanitizers)
     if spec.category == "template" and ("escape" in sanitizer_text or "html_output.user_values_escaped" in guarantee_text):
         return ()
@@ -1609,7 +2184,7 @@ def _review_priority(
     guarantees: tuple[DataFlowNode, ...],
     sanitizers: tuple[DataFlowNode, ...],
 ) -> str:
-    if guarantees or sanitizers:
+    if any(node.metadata.get("containment_mode") != "lexical" for node in guarantees) or sanitizers:
         return "low"
     if spec.severity == "critical" and missing:
         return "high"
@@ -1617,7 +2192,7 @@ def _review_priority(
 
 
 def _with_flow_node(state: _ExpressionState, node: DataFlowNode) -> _ExpressionState:
-    return _ExpressionState(
+    return replace(state,
         source=state.source or node,
         nodes=_append_node(state.nodes, node),
         sanitizers=_dedupe_nodes((*state.sanitizers, node)) if node.kind == "sanitizer" else state.sanitizers,
@@ -1627,15 +2202,34 @@ def _with_flow_node(state: _ExpressionState, node: DataFlowNode) -> _ExpressionS
     )
 
 
+def _binding_revision(state: _ExpressionState) -> str:
+    if state.binding_ambiguous:
+        return "ambiguous"
+    return next((node.node_id for node in reversed(state.nodes) if node.kind in {"variable", "source"}), "unbound")
+
+
+def _without_containment(state: _ExpressionState) -> _ExpressionState:
+    removed = {node.node_id for node in state.guarantees if node.metadata.get("check_kind")}
+    if not removed:
+        return state
+    return replace(state, guarantees=tuple(node for node in state.guarantees if node.node_id not in removed), nodes=tuple(node for node in state.nodes if node.node_id not in removed))
+
+
 def _combine_states(left: _ExpressionState, right: _ExpressionState) -> _ExpressionState:
     source = left.source or right.source
+    nodes = _dedupe_nodes((*left.nodes, *right.nodes))
+    origins = {node.node_id for node in nodes if node.kind == "source"}
+    multiple_sources = len(origins) > 1
+    if multiple_sources:
+        nodes = tuple(node for node in nodes if node.kind not in {"sanitizer", "guarantee"})
     return _ExpressionState(
         source=source,
-        nodes=_dedupe_nodes((*left.nodes, *right.nodes)),
-        sanitizers=_dedupe_nodes((*left.sanitizers, *right.sanitizers)),
-        guarantees=_dedupe_nodes((*left.guarantees, *right.guarantees)),
+        nodes=nodes,
+        sanitizers=() if multiple_sources else _dedupe_nodes((*left.sanitizers, *right.sanitizers)),
+        guarantees=() if multiple_sources else _dedupe_nodes((*left.guarantees, *right.guarantees)),
         variables=_dedupe_strings((*left.variables, *right.variables)),
         confidence=max(left.confidence, right.confidence),
+        binding_ambiguous=left.binding_ambiguous or right.binding_ambiguous or multiple_sources,
     )
 
 
@@ -1691,7 +2285,9 @@ def _path_sort_key(path: DataFlowPath) -> tuple[Any, ...]:
         path.file_path,
         path.function_name,
         path.sink_line or 0,
+        path.sink.column if path.sink.column is not None else -1,
         path.source_line or 0,
+        path.source.column if path.source.column is not None else -1,
         path.sink.expression,
         path.source.expression,
         tuple(node.expression for node in path.nodes),
@@ -1751,65 +2347,6 @@ def _is_static_constant(node: ast.AST) -> bool:
     if isinstance(node, ast.BinOp):
         return _is_static_constant(node.left) and _is_static_constant(node.right)
     return False
-
-
-def _rejecting_commonpath_check(
-    statement: ast.If,
-) -> tuple[ast.Call, tuple[ast.AST, ...]] | None:
-    if statement.orelse or not _suite_blocks_execution(statement.body):
-        return None
-    test = statement.test
-    if (
-        not isinstance(test, ast.Compare)
-        or len(test.ops) != 1
-        or not isinstance(test.ops[0], ast.NotEq)
-        or len(test.comparators) != 1
-    ):
-        return None
-
-    left, right = test.left, test.comparators[0]
-    if isinstance(left, ast.Call) and (_call_name(left) or "").lower().endswith("commonpath"):
-        call, expected_base = left, right
-    elif isinstance(right, ast.Call) and (_call_name(right) or "").lower().endswith("commonpath"):
-        call, expected_base = right, left
-    else:
-        return None
-
-    if not call.args or not isinstance(call.args[0], (ast.List, ast.Tuple)):
-        return None
-    path_items = call.args[0].elts
-    if len(path_items) < 2 or ast.dump(path_items[0]) != ast.dump(expected_base):
-        return None
-    return call, tuple(path_items[1:])
-
-
-def _suite_blocks_execution(statements: list[ast.stmt]) -> bool:
-    if not statements:
-        return False
-    final = statements[-1]
-    if isinstance(final, ast.Raise):
-        return True
-    if isinstance(final, ast.Return):
-        return final.value is None or isinstance(final.value, ast.Constant)
-    if isinstance(final, ast.If):
-        return bool(
-            final.orelse
-            and _suite_blocks_execution(final.body)
-            and _suite_blocks_execution(final.orelse)
-        )
-    return False
-
-
-def _direct_guard_target_name(node: ast.AST) -> str:
-    current = node
-    while isinstance(current, ast.Call):
-        call_name = (_call_name(current) or "").lower()
-        if call_name not in {"str", "os.fspath"} or len(current.args) != 1:
-            return ""
-        current = current.args[0]
-    if isinstance(current, (ast.Name, ast.Attribute)):
-        return _expr_name(current) or ""
-    return ""
 
 
 def _parameter_index_for_call(call: ast.Call, parameters: list[str]) -> int | None:

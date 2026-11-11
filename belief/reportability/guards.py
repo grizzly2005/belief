@@ -152,6 +152,8 @@ def classify_guard(expression: str, explicit_category: str = "") -> GuardCategor
         "is_within_store",
         "enforces_store_boundary",
         "commonpath",
+        "is_relative_to",
+        ".relative_to(",
         "path_containment",
         "within_root",
         "within_base",
@@ -642,6 +644,7 @@ def _case_guard_candidate(
         route=sink_route if supported else "",
         direct_context=supported,
         result_used=True if supported and category == "sanitizer_guard" else None,
+        bypass_possible=bool(node_metadata.get("residual_risks")),
     )
 
 

@@ -1873,6 +1873,17 @@ def cmd_validate_plan(args):
         sys.exit(1)
 
 
+def cmd_review_boundary(args):
+    from .validation.review_cli import attest_files, localize_files
+
+    try:
+        result = attest_files(args) if args.command == "attest" else localize_files(args)
+    except (OSError, ValueError, TypeError) as exc:
+        safe_print(f"ERROR: {args.command} failed: {exc}", file=sys.stderr)
+        sys.exit(2)
+    safe_print(json.dumps(result, sort_keys=True, indent=2))
+
+
 def main():
     parser = SafeArgumentParser(
         prog="belief",
@@ -2437,6 +2448,9 @@ def main():
     p_run.add_argument("--reportability", action="store_true", help="Request reportability mode when scan integration is available")
     p_run.add_argument("--reason", action="store_true", help="Request offline reasoning when audit JSON is available")
 
+    from .validation.review_cli import configure_review_commands
+    configure_review_commands(sub, SafeArgumentParser)
+
     args = parser.parse_args()
 
     commands = {
@@ -2462,6 +2476,8 @@ def main():
         "pdx": cmd_pdx,
         "feedback": cmd_feedback,
         "dataset": cmd_dataset,
+        "attest": cmd_review_boundary,
+        "localize": cmd_review_boundary,
     }
 
     handler = commands.get(args.command)

@@ -26,24 +26,19 @@ but runs inline and doesn't need semgrep installed.
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Set
 
 from .belief_adapter import BridgeResult
-
-# Callables that read/write paths (name form or attribute form)
-SINK_NAMES: Set[str] = {
-    "open",
-}
-SINK_ATTRS: Set[str] = {
-    # os
-    "open", "remove", "unlink", "rmdir", "makedirs", "mkdir",
-    # shutil
-    "copy", "copy2", "copyfile", "move", "rmtree",
-    # pathlib.Path methods are detected via attr name too
-    # codecs.open
-}
+from ..path_guards import (
+    describe_path, path_value_name, root_identity,
+    suite_terminates,
+    classify_root_trust, containment_branch_facts, shadowed_path_symbols, qualified_name,
+    ModulePathIndex,
+)
+from ..security_taxonomy import source_names
+from ..python_api_models import PythonApiBindings, SelectedPath
 
 # Sanitizers: if user data passes through any of these before the sink, clear.
 SANITIZERS: Set[str] = {
@@ -70,6 +65,7 @@ class Finding:
     source_line: int | None = None
     sink: str = ""
     variables: tuple[str, ...] = ()
+    api_metadata: dict = field(default_factory=dict)
 
     def to_dict(self):
         description = self.message
@@ -84,6 +80,12 @@ class Finding:
             "source_line": self.source_line,
             "sink": self.sink,
             "variables": list(self.variables),
+            **self.api_metadata,
+            **({"metadata": {
+                **self.api_metadata,
+                "canonical_key": f"api_operand:{self.file}:{self.line}:{self.col}:" + str(self.api_metadata["api_model"]["canonical_name"]) + ":" + str(self.api_metadata["api_model"]["operand"]),
+                "sink_column": self.col,
+            }} if self.api_metadata else {}),
         }
 
 
@@ -97,6 +99,17 @@ class _PathTraversalVisitor(ast.NodeVisitor):
         # Stack of {param_name: {"sanitized": bool}} per enclosing function scope
         self._scopes: List[dict] = []
         self._contexts: List[str] = []
+        self._module_scope: dict = {}
+        self._module_path_shadows: set[str] = set()
+        self._local_path_shadows: list[set[str]] = []
+        self._module_path_index = None
+        self._root_source_patterns = tuple(pattern.lower() for pattern in source_names())
+
+    def visit_Module(self, node):
+        self._api_bindings = PythonApiBindings(node)
+        self._module_path_index = ModulePathIndex(node, self._root_source_kind)
+        self._module_path_shadows = self._module_path_index.shadowed
+        self.generic_visit(node)
 
     # ---- scope management -------------------------------------------------
 
@@ -136,29 +149,63 @@ class _PathTraversalVisitor(ast.NodeVisitor):
                 "sanitized": is_receiver,
                 "tainted": not is_receiver,
                 "origin_line": None if is_receiver else a.lineno,
+                "parameter": True,
+                "binding_revision": f"parameter:{a.lineno}:{a.col_offset}",
+                "root_trust": "parameter_unknown",
             }
         if args.vararg:
             scope[args.vararg.arg] = {
                 "sanitized": False,
                 "tainted": True,
                 "origin_line": args.vararg.lineno,
+                "root_trust": "parameter_unknown",
             }
         if args.kwarg:
             scope[args.kwarg.arg] = {
                 "sanitized": False,
                 "tainted": True,
                 "origin_line": args.kwarg.lineno,
+                "root_trust": "parameter_unknown",
             }
         self._scopes.append(scope)
+        self._local_path_shadows.append(shadowed_path_symbols(node.body))
         self._contexts.append("function")
         try:
             self.generic_visit(node)
         finally:
             self._contexts.pop()
             self._scopes.pop()
+            self._local_path_shadows.pop()
 
     def _current_scope(self) -> dict:
-        return self._scopes[-1] if self._scopes else {}
+        return self._scopes[-1] if self._scopes else self._module_scope
+
+    def _path_binding(self, name: str) -> dict:
+        if self._scopes and name in self._current_scope():
+            return self._current_scope()[name]
+        if self._module_path_index is not None:
+            binding = self._module_path_index.bindings.get(name)
+            if binding is not None:
+                return {"path_identity": binding.identity, "root_trust": binding.trust if self._module_path_index.complete else "unknown", "binding_revision": binding.revision}
+            return {}
+        return self._module_scope.get(name, {})
+
+    def _describe_path(self, expression: ast.AST):
+        return describe_path(expression, lambda name: self._path_binding(name).get("path_identity"), self._path_symbol_version)
+
+    def _path_symbol_version(self, name: str) -> str:
+        if name in self._module_path_shadows or (self._local_path_shadows and name in self._local_path_shadows[-1]):
+            return "shadowed"
+        return self._path_binding(name).get("binding_revision", "unbound")
+
+    def _root_source_kind(self, node):
+        name = qualified_name(node.func if isinstance(node, ast.Call) else node.value if isinstance(node, ast.Subscript) else node).lower()
+        if any(name == pattern or name.startswith(pattern + ".") for pattern in self._root_source_patterns):
+            return "environment" if "environ" in name or "getenv" in name else "user_input"
+        return ""
+
+    def _root_trust(self, expression):
+        return classify_root_trust(expression, lambda name: self._path_binding(name).get("root_trust"), self._root_source_kind, self._path_symbol_version)
 
     # ---- sanitization & taint tracking ------------------------------------
 
@@ -169,6 +216,17 @@ class _PathTraversalVisitor(ast.NodeVisitor):
           - x = os.path.join(LITERAL, y) or LITERAL+y  -> x flagged from_join
         """
         scope = self._current_scope()
+        concrete_path = self._api_bindings.is_concrete_path(
+            node.value, lambda name: bool(scope.get(name, {}).get("concrete_path"))
+        )
+        identity = self._describe_path(node.value)
+        root_trust = self._root_trust(node.value)
+        preserves_value = isinstance(node.value, ast.Name)
+        alias_info = dict(scope.get(node.value.id, {})) if preserves_value else {}
+        changes_contained_value = not preserves_value and any(
+            isinstance(child, ast.Name) and scope.get(child.id, {}).get("contained")
+            for child in ast.walk(node.value)
+        )
         if len(node.targets) == 1 and isinstance(node.targets[0], (ast.Tuple, ast.List)):
             rhs_tainted = self._expr_references_tainted(node.value)
             origin_line = self._tainted_origin_line(node.value)
@@ -197,7 +255,7 @@ class _PathTraversalVisitor(ast.NodeVisitor):
                     self._find_tainted_path_components(node.value)
                     if rhs_join
                     else self._find_tainted(node.value)
-                )
+                ) or changes_contained_value
                 if rhs_tainted:
                     scope[tgt] = {
                         "sanitized": False,
@@ -215,15 +273,33 @@ class _PathTraversalVisitor(ast.NodeVisitor):
                         "origin_line": None,
                         "root_name": root_name,
                     }
+        for target in node.targets:
+            if isinstance(target, ast.Name) and target.id in scope:
+                scope[target.id].update({
+                    "path_identity": identity,
+                    "binding_revision": f"assignment:{node.lineno}:{node.col_offset}",
+                    "parameter": False,
+                    "root_trust": root_trust,
+                    "concrete_path": concrete_path,
+                })
+                if alias_info.get("contained"):
+                    scope[target.id].update({"sanitized": True, "tainted": False, "contained": True, "from_join": alias_info.get("from_join", False), "origin_line": alias_info.get("origin_line")})
         self.generic_visit(node)
 
-    def visit_If(self, node: ast.If):
-        """Apply a fail-closed containment guard only after its rejecting body.
+    def visit_AnnAssign(self, node: ast.AnnAssign):
+        if node.value is not None:
+            assignment = ast.copy_location(ast.Assign(targets=[node.target], value=node.value), node)
+            self.visit_Assign(assignment)
 
-        ``if not candidate.is_relative_to(root): raise`` after resolution protects
-        ``candidate``.  A check of another value, a non-terminating body, or a
-        check that occurs after a sink/return does not clear the flow.
-        """
+    def visit_AugAssign(self, node: ast.AugAssign):
+        name = path_value_name(node.target)
+        info = self._current_scope().get(name)
+        if info is not None:
+            info.update({"sanitized": False, "tainted": bool(info.get("tainted") or info.get("contained")), "contained": False, "resolved": False, "path_identity": None, "binding_revision": f"augmented:{node.lineno}:{node.col_offset}"})
+        self.visit(node.value)
+
+    def visit_If(self, node: ast.If):
+        """Credit containment only inside its safe branch and continuations."""
 
         # Module-level conditionals have no function-local taint scope.  They
         # may still contain function definitions, so descend normally without
@@ -232,28 +308,69 @@ class _PathTraversalVisitor(ast.NodeVisitor):
             self.generic_visit(node)
             return
 
-        guarded_name = self._fail_closed_containment_name(node)
+        containments = self._containment_guards(node)
         self.visit(node.test)
         before = self._clone_scope(self._current_scope())
 
-        self._scopes[-1] = self._clone_scope(before)
-        for statement in node.body:
-            self.visit(statement)
-        body_scope = self._clone_scope(self._current_scope())
+        continuing, branches = [], []
+        for index, branch in enumerate((node.body, node.orelse)):
+            self._scopes[-1] = self._clone_scope(before)
+            for containment in containments:
+                match, name = containment
+                if match.contained_if_true == (index == 0):
+                    self._current_scope()[name].update({"sanitized": True, "tainted": False, "contained": True})
+            for statement in branch:
+                self.visit(statement)
+                if suite_terminates([statement]):
+                    break
+            branches.append(self._clone_scope(self._current_scope()))
+            if not suite_terminates(branch):
+                continuing.append(branches[-1])
+        self._scopes[-1] = self._merge_scopes(*(continuing or branches))
 
-        self._scopes[-1] = self._clone_scope(before)
-        for statement in node.orelse:
+    def _visit_suite(self, statements):
+        for statement in statements:
             self.visit(statement)
-        else_scope = self._clone_scope(self._current_scope())
+            if suite_terminates([statement]):
+                break
 
-        self._scopes[-1] = self._merge_scopes(body_scope, else_scope)
-        if guarded_name is None:
+    def visit_Try(self, node: ast.Try):
+        if not self._scopes:
+            self.generic_visit(node)
             return
-        info = self._current_scope().get(guarded_name)
-        if info is not None:
-            info["sanitized"] = True
-            info["tainted"] = False
-            info["contained"] = True
+        before = self._clone_scope(self._current_scope())
+        self._visit_suite(node.body)
+        body = self._clone_scope(self._current_scope())
+        self._visit_suite(node.orelse)
+        normal = self._clone_scope(self._current_scope())
+        branches = [] if suite_terminates(node.body) or suite_terminates(node.orelse) else [normal]
+        all_states = [before, body, normal]
+        for handler in node.handlers:
+            # An exception can leave the body before a guard. Do not let a
+            # swallowed rejection carry its successful-branch state forward.
+            self._scopes[-1] = self._merge_scopes(before, body)
+            self._visit_suite(handler.body)
+            handled = self._clone_scope(self._current_scope())
+            all_states.append(handled)
+            if not suite_terminates(handler.body):
+                branches.append(handled)
+        self._scopes[-1] = self._merge_scopes(*(all_states if node.finalbody else branches or all_states))
+        self._visit_suite(node.finalbody)
+
+    def _visit_loop(self, node):
+        if not self._scopes:
+            self.generic_visit(node)
+            return
+        before = self._clone_scope(self._current_scope())
+        self.visit(node.test if isinstance(node, ast.While) else node.iter)
+        self._visit_suite(node.body)
+        # The body may run zero times; a guard in it cannot protect a later sink.
+        self._scopes[-1] = self._merge_scopes(before, self._current_scope())
+        self._visit_suite(node.orelse)
+
+    visit_For = _visit_loop
+    visit_AsyncFor = _visit_loop
+    visit_While = _visit_loop
 
     @staticmethod
     def _clone_scope(scope: dict) -> dict:
@@ -294,6 +411,12 @@ class _PathTraversalVisitor(ast.NodeVisitor):
                     )
                     else None
                 ),
+                "path_identity": present[0].get("path_identity") if len(present) == len(scopes) and all(info.get("path_identity") == present[0].get("path_identity") for info in present) else None,
+                "binding_revision": present[0].get("binding_revision") if len(present) == len(scopes) and all(info.get("binding_revision") == present[0].get("binding_revision") for info in present) else "ambiguous",
+                "parameter": all(info.get("parameter") for info in present),
+                "contained": sanitized and all(info.get("contained") for info in present),
+                "root_trust": present[0].get("root_trust", "unknown") if len(present) == len(scopes) and all(info.get("root_trust") == present[0].get("root_trust") for info in present) else "unknown",
+                "concrete_path": len(present) == len(scopes) and all(info.get("concrete_path") for info in present),
             }
         return merged
 
@@ -378,12 +501,9 @@ class _PathTraversalVisitor(ast.NodeVisitor):
     # ---- sinks ------------------------------------------------------------
 
     def visit_Call(self, node: ast.Call):
-        if self._is_path_sink(node):
-            risky_args = self._risky_path_args(node)
-            for risky_arg in risky_args:
-                if self._has_sandbox_illusion(risky_arg):
-                    if self._record_path_risk(risky_arg, node, boundary="file sink"):
-                        break  # one finding per sink call is enough
+        for selected in self._selected_paths(node):
+            if selected.model.receiver or self._has_sandbox_illusion(selected.expression):
+                self._record_path_risk(selected.expression, node, boundary="file sink", selected=selected)
         self.generic_visit(node)
 
     def _record_path_risk(
@@ -392,6 +512,7 @@ class _PathTraversalVisitor(ast.NodeVisitor):
         anchor: ast.AST,
         *,
         boundary: str,
+        selected: SelectedPath | None = None,
     ) -> bool:
         tainted_names = self._find_tainted_path_components(expression)
         if not tainted_names:
@@ -401,6 +522,8 @@ class _PathTraversalVisitor(ast.NodeVisitor):
             f"path and reaches a {boundary} at line {anchor.lineno} without "
             "basename-style sanitization or an ordered same-root rejection guard."
         )
+        if selected is not None:
+            msg += f" Operand: {selected.role} of {selected.model.name}."
         self.findings.append(Finding(
             file=self.filename,
             line=anchor.lineno,
@@ -422,33 +545,31 @@ class _PathTraversalVisitor(ast.NodeVisitor):
             ),
             sink=boundary,
             variables=tuple(sorted(tainted_names)),
+            api_metadata={"api_model": selected.metadata(), "path_operation": selected.operation,
+                          "function_name": self._api_bindings.function_context(anchor)}
+            if selected is not None else {},
         ))
         return True
 
-    def _fail_closed_containment_name(self, node: ast.If) -> str | None:
-        if node.orelse or not self._statements_terminate(node.body):
-            return None
-        test = node.test
-        if not isinstance(test, ast.UnaryOp) or not isinstance(test.op, ast.Not):
-            return None
-        call = test.operand
-        if not isinstance(call, ast.Call) or call.keywords or len(call.args) != 1:
-            return None
-        function = call.func
-        if not isinstance(function, ast.Attribute) or function.attr != "is_relative_to":
-            return None
-        if not isinstance(function.value, ast.Name):
-            return None
-        guarded_name = function.value.id
-        info = self._current_scope().get(guarded_name)
+    def _containment_guards(self, node: ast.If):
+        return tuple((match, name) for match in containment_branch_facts(node.test, self._path_symbol_version) if (name := self._contained_name(match)) is not None)
+
+    def _contained_name(self, match):
+        name = path_value_name(match.value)
+        info = self._current_scope().get(name, {})
+        identity = info.get("path_identity")
+        root = root_identity(match.root, lambda key: self._path_binding(key).get("binding_revision", "unbound"))
+        root_info = self._path_binding(path_value_name(match.root))
         if (
-            not info or not info.get("from_join")
-            or not info.get("root_name") or not info.get("resolved")
+            not identity or identity.normalization != "resolved" or not identity.root
+            or not root or identity.root != root
+            or info.get("binding_revision") == "ambiguous"
+            or root_info.get("binding_revision") == "ambiguous"
+            or self._root_trust(match.root) != "code_constant"
+            or (match.kind == "commonpath" and self._path_symbol_version(qualified_name(match.call.func).split(".", 1)[0]) != "unbound")
         ):
             return None
-        if self._guard_root_name(call.args[0]) != info["root_name"]:
-            return None
-        return guarded_name
+        return name
 
     def _path_root_name(self, expression: ast.AST) -> str | None:
         if isinstance(expression, ast.Name):
@@ -495,13 +616,6 @@ class _PathTraversalVisitor(ast.NodeVisitor):
             return expression.args[0].id
         return None
 
-    @staticmethod
-    def _statements_terminate(statements: List[ast.stmt]) -> bool:
-        return bool(statements) and isinstance(
-            statements[-1],
-            (ast.Raise, ast.Return, ast.Break, ast.Continue),
-        )
-
     def _has_sandbox_illusion(self, expr) -> bool:
         """True if expr (or any variable it references) was built by
         concatenating a fixed base path with other values.
@@ -523,6 +637,9 @@ class _PathTraversalVisitor(ast.NodeVisitor):
         ``open(os.path.join(...))`` is a handle, and the result of
         ``exists(os.path.join(...))`` is a boolean, not a path.
         """
+        identity = self._describe_path(expression)
+        if identity is not None and identity.root:
+            return True
 
         if isinstance(expression, ast.Name):
             info = self._current_scope().get(expression.id)
@@ -594,60 +711,10 @@ class _PathTraversalVisitor(ast.NodeVisitor):
 
     # ---- helpers ----------------------------------------------------------
 
-    def _is_path_sink(self, call: ast.Call) -> bool:
-        f = call.func
-        if isinstance(f, ast.Name):
-            return f.id in SINK_NAMES
-        if isinstance(f, ast.Attribute):
-            qualified = _qualified_name(f)
-            if qualified in {"codecs.open", "io.open", "os.open", "tokenize.open"}:
-                return True
-            if qualified.startswith("os.") and f.attr in SINK_ATTRS:
-                return True
-            if qualified.startswith("shutil.") and f.attr in SINK_ATTRS:
-                return True
-            if f.attr in {
-                "open",
-                "read_bytes",
-                "read_text",
-                "write_bytes",
-                "write_text",
-                "mkdir",
-                "rmdir",
-                "unlink",
-            }:
-                return self._is_path_expression(f.value)
-        return False
-
-    def _risky_path_args(self, call: ast.Call) -> List[ast.AST]:
-        """Returns all AST nodes that could represent paths being read/written.
-
-        - For `open(path)`, `shutil.copy(src, dst)`, `os.remove(path)`:
-          all positional args.
-        - For `something.read_text()` / `.open()` / `.unlink()` (zero-arg
-          attribute methods on a Path-like): the receiver only.
-        """
-        if (
-            isinstance(call.func, ast.Attribute)
-            and call.func.attr in {
-                "open",
-                "read_bytes",
-                "read_text",
-                "write_bytes",
-                "write_text",
-                "mkdir",
-                "rmdir",
-                "unlink",
-            }
-            and self._is_path_expression(call.func.value)
-        ):
-            return [call.func.value]
-        if call.args:
-            return list(call.args)
-        # Zero-arg attribute call: return the receiver
-        if isinstance(call.func, ast.Attribute):
-            return [call.func.value]
-        return []
+    def _selected_paths(self, call: ast.Call) -> tuple[SelectedPath, ...]:
+        return self._api_bindings.select_paths(
+            call, lambda name: bool(self._current_scope().get(name, {}).get("concrete_path"))
+        )
 
     def _find_tainted(self, expr) -> Set[str]:
         """Walk expr. Return set of names it reads that are currently tainted
@@ -698,12 +765,12 @@ class _PathTraversalVisitor(ast.NodeVisitor):
         return self._find_tainted(expr)
 
 
-def _scan_file(path: Path) -> List[Finding]:
+def _scan_file(path: Path, diagnostics: list[dict] | None = None) -> List[Finding]:
     try:
         source = path.read_text(encoding="utf-8", errors="strict")
     except (OSError, UnicodeError):
         return []
-    return [Finding(**item) for item in scan_source(source, str(path), _raw=True)]
+    return [Finding(**item) for item in scan_source(source, str(path), _raw=True, diagnostics=diagnostics)]
 
 
 def scan_source(
@@ -711,6 +778,7 @@ def scan_source(
     filename: str,
     *,
     _raw: bool = False,
+    diagnostics: list[dict] | None = None,
 ) -> List[Dict[str, Any]]:
     """Analyze captured Python source without filesystem or network access."""
 
@@ -720,6 +788,12 @@ def scan_source(
         return []
     visitor = _PathTraversalVisitor(filename or "<unknown>")
     visitor.visit(tree)
+    if diagnostics is not None:
+        diagnostics.extend(visitor._api_bindings.rejections.values())
+        if not visitor._api_bindings.complete:
+            diagnostics.append({"reason": "api_binding_index_truncated_max_nodes"})
+        if not visitor._api_bindings.rejections_complete:
+            diagnostics.append({"reason": "sink_model_unresolved_observations_truncated", "limit": 128})
     ordered = sorted(
         visitor.findings,
         key=lambda item: (item.line, item.col, item.rule_id, item.message),
@@ -738,6 +812,7 @@ def scan_source(
                 "source_line": item.source_line,
                 "sink": item.sink,
                 "variables": item.variables,
+                "api_metadata": dict(item.api_metadata),
             }
             for item in ordered
         ]
@@ -775,9 +850,14 @@ def run(project_path: str, **kwargs) -> BridgeResult:
 
     all_findings: List[Finding] = []
     errors: List[str] = []
+    api_diagnostics: list[dict] = []
+    api_diagnostic_count = 0
     for f in files:
         try:
-            all_findings.extend(_scan_file(f))
+            captured: list[dict] = []
+            all_findings.extend(_scan_file(f, captured))
+            api_diagnostic_count += len(captured)
+            api_diagnostics.extend({**item, "file": str(f)} for item in captured[:max(0, 256 - len(api_diagnostics))])
         except Exception as e:
             errors.append(f"{f}: {type(e).__name__}: {e}")
 
@@ -786,6 +866,12 @@ def run(project_path: str, **kwargs) -> BridgeResult:
         findings=[f.to_dict() for f in all_findings],
         errors=errors,
         elapsed_s=time.time() - t0,
+        metadata={"python_api_models": {
+            "diagnostics": api_diagnostics,
+            "recorded_diagnostic_count": api_diagnostic_count,
+            "sample_complete": api_diagnostic_count <= 256,
+            "per_file_rejection_limit": 128,
+        }},
     )
 
 
@@ -804,6 +890,9 @@ def to_belief(finding: Dict[str, Any]) -> Dict[str, Any]:
         "anchor_file": finding.get("file", ""),
         "anchor_line": finding.get("line", 0),
         "anchor_line_end": finding.get("line", 0),
+        "function": (finding.get("metadata") or {}).get("function_name", ""),
+        "rule_id": finding.get("rule_id", ""),
+        "severity": finding.get("severity", ""),
         "justification_type": "C2_STATICALLY_VERIFIED_PROPERTY",
         "contextual_constraint": f"severity={finding.get('severity','high')}",
         "trust_domain": Path(finding.get("file", "")).stem if finding.get("file") else "",

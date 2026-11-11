@@ -1,0 +1,1180 @@
+{
+  "driver_sha256": "57494eab15c8fa4b50e74f8be1538097bccaece39c48d706f6438884ccf4b4b0",
+  "frozen_manifest_sha256": "350db7418224aac1fcb3619e52a423c4a9ebfb84e57a39b61d77d97fb5bec9a5",
+  "git_commands": [
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "remote",
+        "get-url",
+        "origin"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 39,
+      "stdout_sha256": "9efecba0144d8718646b254d308bb80397b89fe201aefd08a98fc973a692be67"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "rev-parse",
+        "1bef343ade163fc3bb95572b15be720084cdb993^"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 41,
+      "stdout_sha256": "bdbf21ebe94d46e286439e68a89b78d90a5b8f7f4a8846a6b0473fccb0af1aa8"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "rev-parse",
+        "--verify",
+        "1bef343ade163fc3bb95572b15be720084cdb993^{commit}"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 41,
+      "stdout_sha256": "2a11bda74246be1169203e5fc59272905a84c65d3db197c639e0e656cf27d6ee"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "rev-parse",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 41,
+      "stdout_sha256": "54fdf6c2e9c267e0471151271fdf9d3120f5ab2ca025eb320a5f0064c0bdb6e9"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "ls-tree",
+        "-r",
+        "-z",
+        "1bef343ade163fc3bb95572b15be720084cdb993",
+        "src/mistune",
+        "LICENSE"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 3018,
+      "stdout_sha256": "10a5575ef6f243119f735ff1da292bdfb32d0256570884e294e0543250119e13"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:LICENSE"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 1475,
+      "stdout_sha256": "539013fd8e19f744f8bf0e27a532bbff54cd689ecef7a800f56ae5dc824be870"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/__init__.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 2941,
+      "stdout_sha256": "e817abc3ed974bf31a7a5e8dac48bd00893d70446381e2896a6232af53fc5060"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/__main__.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 3410,
+      "stdout_sha256": "fde5c464c42eac81b09ba6898e4b9fbcc22075923c264aae9a3375c48bed5cb2"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/block_parser.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 18234,
+      "stdout_sha256": "21da39f30f2e086e80e2655a8d61a49a1fc50a62c4de2eb362284dd8e044cc8d"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/core.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 8071,
+      "stdout_sha256": "4dd966f808e04754ef1531241aa8b713dda8e467e4129731de42b3ed965e139d"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/directives/__init__.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 867,
+      "stdout_sha256": "a93eed8287b31f6f19417b9f96664d97f3ad377e7592137c534c217c37ae0e4e"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/directives/_base.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 4605,
+      "stdout_sha256": "a986228b127ce18c9b18b0ba2b43d5cfa66bdf34a4f38f1482054834d0f73f40"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/directives/_fenced.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 4826,
+      "stdout_sha256": "47add31449b94bf9dc82fc3a4505cc8b5cc2ed72833370507aa1be1548768c0e"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/directives/_rst.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 2282,
+      "stdout_sha256": "d12c69719f7aabb4142e76a915f231639def90452cb9857846a771b816500a9f"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/directives/admonition.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 2261,
+      "stdout_sha256": "e6811e90b9a21a236e64be4cd55d82b1726aae3fc8f73a19b2a301821ae606c4"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/directives/image.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 5393,
+      "stdout_sha256": "54fd620ef4aa2d3c7bee56ce2517890a7bb3656f9371e8a824cf4d3ea0dcac92"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/directives/include.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 3804,
+      "stdout_sha256": "8bde6d30761c5dd3e2966b16b6e53dab7043d650acead8dc16a4a29251629c14"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/directives/toc.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 3930,
+      "stdout_sha256": "0ab1413261d25b95293779c19f02e8e6a869a3213a387264c8ea7f1ff5fccaf3"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/helpers.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 5883,
+      "stdout_sha256": "9dd0b5bb2126879271f3249e8986652dbafe9a2412b5b6cb1a1bffd755d46415"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/inline_parser.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 26296,
+      "stdout_sha256": "30bb8d95dc9b0b75cb4227272f77125cbabbcd516afaea6b99bb112dd7596956"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/list_parser.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 10765,
+      "stdout_sha256": "b8b96befa8b160f07980db5751ed843afb5d273994f6e0d71ea718715c795533"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/markdown.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 4019,
+      "stdout_sha256": "c06efb307d990643ba969c703b63026c85bfcac46a86ebce9e1b3d9a9ce911a1"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/plugins/__init__.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 1570,
+      "stdout_sha256": "30628af1adf5ca5b14052f14ab9ba448bb0de3466874ca65e7d048f79515e631"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/plugins/abbr.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 3304,
+      "stdout_sha256": "892e289909d19144053b0603301b44c820ab6f2af580f071b2be60885391dfd1"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/plugins/def_list.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 5541,
+      "stdout_sha256": "84648a6c00bcf95c0a71f40297a9f7dde34e2412aa9c6ae80406a7de971e10ed"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/plugins/footnotes.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 5216,
+      "stdout_sha256": "156405c69fa00d2aa51b82ae9b9876fde45b7af0c6df167ece414fab0601855f"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/plugins/formatting.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 5435,
+      "stdout_sha256": "ccc6b5bec4ab26542f51bc272a89facd04a89449322c50b2c86b64e139decc6f"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/plugins/math.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 2853,
+      "stdout_sha256": "068c64a5582d136ef0fd27a2ab036ba3c11df2a719d46f55553897193983b89f"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/plugins/ruby.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 3282,
+      "stdout_sha256": "ca309703bb9422574de393e6d9c9dfaed255d424978088c37259b46507298e75"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/plugins/speedup.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 402,
+      "stdout_sha256": "7d91f85daffbe974722d61eb0a17e936427adc3ac04aed609b7805a1b4cec25e"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/plugins/spoiler.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 2876,
+      "stdout_sha256": "e234ccf1cc513ffdf5e6c3bdcf4165a8ba91c57abc04fdb8fedb4d7b7b8f79d9"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/plugins/table.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 7213,
+      "stdout_sha256": "5de0feba265c5dd2827b25c09214fd5c2abcf81b84ae9938efd70a5d86ab8df4"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/plugins/task_lists.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 2000,
+      "stdout_sha256": "e3cf6a459225363f5558a1a4a0228ed5a74d22947df358b39da194aa2475d6f3"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/plugins/url.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 800,
+      "stdout_sha256": "2227b17145917f95120c195cf3e1023620a296c31fd1fad2166cacf30cab7b3f"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/py.typed"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 181,
+      "stdout_sha256": "76eadfdc791e9dfa7de4830b629bfe19c0a76ca965c51639d437264d926ab01f"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/renderers/__init__.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/renderers/_list.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 2329,
+      "stdout_sha256": "01d12e95f5c8a011d712fd563e1b348f38d68cfa74ded0a0208120dc54964c49"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/renderers/html.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 5307,
+      "stdout_sha256": "9708421d13e06046dbe1041b8a126c274b14715d27131c247dcc3dd66bd089a8"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/renderers/markdown.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 8637,
+      "stdout_sha256": "9dbede1e76f2d3afccbb1b0df8d356b03cfaee0bb00cf432049615e73ae1d839"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/renderers/rst.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 5915,
+      "stdout_sha256": "5b9ae4235238c24600dfa2ca988a9d21673b7b81e290ef67040f1c0fae27410b"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/toc.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 3724,
+      "stdout_sha256": "e7bc3af0b6131071dd525f547935186145aa319addf8a8bbeff746b9043b560a"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "1bef343ade163fc3bb95572b15be720084cdb993:src/mistune/util.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 2132,
+      "stdout_sha256": "8b5ce03333e1ae88e1c916f50671fc97cd05a6f35328a4c409997d3ea916f860"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "rev-parse",
+        "--verify",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc^{commit}"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 41,
+      "stdout_sha256": "bdbf21ebe94d46e286439e68a89b78d90a5b8f7f4a8846a6b0473fccb0af1aa8"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "rev-parse",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 41,
+      "stdout_sha256": "acfc30803b38084f7951bcca945d4df504ac46ddfa3387dfd3020e5f38daec39"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "ls-tree",
+        "-r",
+        "-z",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc",
+        "src/mistune",
+        "LICENSE"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 3018,
+      "stdout_sha256": "10ee493dae97e3915098714d01d2552ebea0c100778060751bd3768bfe2ae799"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:LICENSE"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 1475,
+      "stdout_sha256": "539013fd8e19f744f8bf0e27a532bbff54cd689ecef7a800f56ae5dc824be870"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/__init__.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 2941,
+      "stdout_sha256": "e817abc3ed974bf31a7a5e8dac48bd00893d70446381e2896a6232af53fc5060"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/__main__.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 3410,
+      "stdout_sha256": "fde5c464c42eac81b09ba6898e4b9fbcc22075923c264aae9a3375c48bed5cb2"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/block_parser.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 18234,
+      "stdout_sha256": "21da39f30f2e086e80e2655a8d61a49a1fc50a62c4de2eb362284dd8e044cc8d"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/core.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 8071,
+      "stdout_sha256": "4dd966f808e04754ef1531241aa8b713dda8e467e4129731de42b3ed965e139d"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/directives/__init__.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 867,
+      "stdout_sha256": "a93eed8287b31f6f19417b9f96664d97f3ad377e7592137c534c217c37ae0e4e"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/directives/_base.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 4605,
+      "stdout_sha256": "a986228b127ce18c9b18b0ba2b43d5cfa66bdf34a4f38f1482054834d0f73f40"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/directives/_fenced.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 4826,
+      "stdout_sha256": "47add31449b94bf9dc82fc3a4505cc8b5cc2ed72833370507aa1be1548768c0e"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/directives/_rst.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 2282,
+      "stdout_sha256": "d12c69719f7aabb4142e76a915f231639def90452cb9857846a771b816500a9f"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/directives/admonition.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 2261,
+      "stdout_sha256": "e6811e90b9a21a236e64be4cd55d82b1726aae3fc8f73a19b2a301821ae606c4"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/directives/image.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 5393,
+      "stdout_sha256": "54fd620ef4aa2d3c7bee56ce2517890a7bb3656f9371e8a824cf4d3ea0dcac92"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/directives/include.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 2377,
+      "stdout_sha256": "b53d207b33841cb05fd58134b0ae4007674e5bcd3c45651e3675e2168c855d39"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/directives/toc.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 3930,
+      "stdout_sha256": "0ab1413261d25b95293779c19f02e8e6a869a3213a387264c8ea7f1ff5fccaf3"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/helpers.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 5883,
+      "stdout_sha256": "9dd0b5bb2126879271f3249e8986652dbafe9a2412b5b6cb1a1bffd755d46415"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/inline_parser.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 26296,
+      "stdout_sha256": "30bb8d95dc9b0b75cb4227272f77125cbabbcd516afaea6b99bb112dd7596956"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/list_parser.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 10765,
+      "stdout_sha256": "b8b96befa8b160f07980db5751ed843afb5d273994f6e0d71ea718715c795533"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/markdown.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 4019,
+      "stdout_sha256": "c06efb307d990643ba969c703b63026c85bfcac46a86ebce9e1b3d9a9ce911a1"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/plugins/__init__.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 1570,
+      "stdout_sha256": "30628af1adf5ca5b14052f14ab9ba448bb0de3466874ca65e7d048f79515e631"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/plugins/abbr.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 3304,
+      "stdout_sha256": "892e289909d19144053b0603301b44c820ab6f2af580f071b2be60885391dfd1"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/plugins/def_list.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 5541,
+      "stdout_sha256": "84648a6c00bcf95c0a71f40297a9f7dde34e2412aa9c6ae80406a7de971e10ed"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/plugins/footnotes.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 5216,
+      "stdout_sha256": "156405c69fa00d2aa51b82ae9b9876fde45b7af0c6df167ece414fab0601855f"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/plugins/formatting.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 5435,
+      "stdout_sha256": "ccc6b5bec4ab26542f51bc272a89facd04a89449322c50b2c86b64e139decc6f"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/plugins/math.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 2853,
+      "stdout_sha256": "068c64a5582d136ef0fd27a2ab036ba3c11df2a719d46f55553897193983b89f"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/plugins/ruby.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 3282,
+      "stdout_sha256": "ca309703bb9422574de393e6d9c9dfaed255d424978088c37259b46507298e75"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/plugins/speedup.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 402,
+      "stdout_sha256": "7d91f85daffbe974722d61eb0a17e936427adc3ac04aed609b7805a1b4cec25e"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/plugins/spoiler.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 2876,
+      "stdout_sha256": "e234ccf1cc513ffdf5e6c3bdcf4165a8ba91c57abc04fdb8fedb4d7b7b8f79d9"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/plugins/table.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 7213,
+      "stdout_sha256": "5de0feba265c5dd2827b25c09214fd5c2abcf81b84ae9938efd70a5d86ab8df4"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/plugins/task_lists.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 2000,
+      "stdout_sha256": "e3cf6a459225363f5558a1a4a0228ed5a74d22947df358b39da194aa2475d6f3"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/plugins/url.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 800,
+      "stdout_sha256": "2227b17145917f95120c195cf3e1023620a296c31fd1fad2166cacf30cab7b3f"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/py.typed"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 181,
+      "stdout_sha256": "76eadfdc791e9dfa7de4830b629bfe19c0a76ca965c51639d437264d926ab01f"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/renderers/__init__.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/renderers/_list.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 2329,
+      "stdout_sha256": "01d12e95f5c8a011d712fd563e1b348f38d68cfa74ded0a0208120dc54964c49"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/renderers/html.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 5307,
+      "stdout_sha256": "9708421d13e06046dbe1041b8a126c274b14715d27131c247dcc3dd66bd089a8"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/renderers/markdown.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 8637,
+      "stdout_sha256": "9dbede1e76f2d3afccbb1b0df8d356b03cfaee0bb00cf432049615e73ae1d839"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/renderers/rst.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 5915,
+      "stdout_sha256": "5b9ae4235238c24600dfa2ca988a9d21673b7b81e290ef67040f1c0fae27410b"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/toc.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 3724,
+      "stdout_sha256": "e7bc3af0b6131071dd525f547935186145aa319addf8a8bbeff746b9043b560a"
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "F:\\belief-rd\\open-source-independent-v1\\repos\\lepture__mistune",
+        "cat-file",
+        "blob",
+        "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc:src/mistune/util.py"
+      ],
+      "exit_code": 0,
+      "stderr": "",
+      "stdout_bytes": 2132,
+      "stdout_sha256": "8b5ce03333e1ae88e1c916f50671fc97cd05a6f35328a4c409997d3ea916f860"
+    }
+  ],
+  "oracle_file_sha256": "056c23680690be088b291c1761596cefe7267455307bc9353dbb86dd03cff6f2",
+  "passed": true,
+  "variants": {
+    "fixed": {
+      "files": 37,
+      "package_git_tree": "b7ba3449ff02f879b36a178dbb2be5c39a586029",
+      "revision": "1bef343ade163fc3bb95572b15be720084cdb993",
+      "source_bytes": 177779,
+      "source_files_sha256": "f7cdafc9dd7d06841b7e7109c69eb882ed06cc97bdef7a72415b7517fc982849",
+      "target_python_executed": false,
+      "target_sha256": "13de1c553fb413c649e51617faabf2b755818c39f6d40cde3b5346e07ae3b007"
+    },
+    "vulnerable": {
+      "files": 37,
+      "package_git_tree": "823838768dcb7684bcc04c2611de32c48ff322a9",
+      "revision": "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc",
+      "source_bytes": 176352,
+      "source_files_sha256": "059473c378387c0b55418e7ec1e803e70a03a58b21656cc4aaecb37b6a716020",
+      "target_python_executed": false,
+      "target_sha256": "d463256ea12225fcb9a62f7068a314305de918913aa9f5ecf8d8db40983ca643"
+    }
+  },
+  "verification": "static_git_blobs_only"
+}

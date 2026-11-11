@@ -80,6 +80,11 @@ def hypothesis_for_finding(
     if hypothesis_type is None:
         return None
 
+    dataflow_payload: dict = {}
+    if dataflow_summaries:
+        from .dataflow import dataflow_for_finding
+        dataflow_payload = dataflow_for_finding(finding, dataflow_summaries, show_dataflow=show_dataflow) or {}
+
     propagated_guarantees = attach_called_function_guarantees(
         finding,
         local_context,
@@ -97,6 +102,7 @@ def hypothesis_for_finding(
             finding,
             belief,
             sink_function=sink_function,
+            local_dataflow=dataflow_payload,
         )
         for belief in candidate_guarantees
     ]
@@ -145,20 +151,31 @@ def hypothesis_for_finding(
     else:
         payload["z3"] = {"checked": False, "status": "not_applicable"}
 
-    if dataflow_summaries:
-        from .dataflow import dataflow_for_finding
-
-        dataflow_payload = dataflow_for_finding(
-            finding,
-            dataflow_summaries,
-            show_dataflow=show_dataflow,
-        )
-        if dataflow_payload:
-            payload["dataflow"] = dataflow_payload
-            payload["status"] = _status_with_dataflow(
-                payload["status"],
-                dataflow_payload,
+    if dataflow_payload:
+        payload["dataflow"] = dataflow_payload
+        if hypothesis_type == "path_traversal_possible" and dataflow_payload.get("path_operation") == "read":
+            # The observed operation is a read, so an upload filename
+            # policy is not an additional generic confinement requirement.
+            causal_guarantees = {
+                str(node.get("expression", "")).lower()
+                for node in dataflow_payload.get("nodes", [])
+                if node.get("kind") == "guarantee"
+                and node.get("metadata", {}).get("containment_mode") != "lexical"
+            }
+            boundary_proven = any(
+                token in expression
+                for expression in guarantee_exprs | causal_guarantees
+                for token in (
+                    "path.is_within_store", "storage.path.enforces_store_boundary",
+                    "storage.verify.enforces_store_boundary",
+                    "storage.store_contains.enforces_store_boundary",
+                )
             )
+            payload["missing_guarantees"] = [] if boundary_proven else ["path containment proof for file read"]
+        payload["status"] = _status_with_dataflow(payload["status"], dataflow_payload)
+        payload["human_next_steps"] = _human_next_steps(
+            hypothesis_type, payload["status"], payload["missing_guarantees"],
+        )
     return payload
 
 
@@ -276,6 +293,7 @@ def _guard_applicability_for_belief(
     belief: Belief,
     *,
     sink_function: str = "",
+    local_dataflow: dict | None = None,
 ) -> GuardApplicability:
     metadata = belief.source_metadata or {}
     expression = str(belief.predicate.expression or "")
@@ -289,7 +307,7 @@ def _guard_applicability_for_belief(
         explicit_call_path or _propagated_call_matches(metadata)
     )
     finding_metadata = finding.metadata if isinstance(finding.metadata, dict) else {}
-    finding_dataflow = (
+    finding_dataflow = local_dataflow or (
         finding_metadata.get("dataflow")
         if isinstance(finding_metadata.get("dataflow"), dict)
         else {}
@@ -357,6 +375,14 @@ def _guard_applicability_for_belief(
     sink_local_query_guard = str(metadata.get("rule_id") or "").startswith(
         "INVARIANT_QUERY_"
     )
+    mined_commonpath = metadata.get("rule_id") == "INVARIANT_PATH_COMMONPATH_BOUNDARY"
+    commonpath_flow_proven = any(
+        node.get("kind") == "guarantee"
+        and node.get("expression") == expression
+        and node.get("line") == belief.scope.line_start
+        and node.get("metadata", {}).get("containment_mode") == "resolved"
+        for node in finding_dataflow.get("nodes", [])
+    )
     query_result_linked = bool(
         propagated
         or (
@@ -392,6 +418,7 @@ def _guard_applicability_for_belief(
             metadata.get("bypass_possible")
             or metadata.get("bypass")
             or (sink_local_query_guard and not query_result_linked)
+            or (mined_commonpath and not commonpath_flow_proven)
         ),
     )
 

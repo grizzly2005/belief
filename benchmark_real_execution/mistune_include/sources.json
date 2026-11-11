@@ -1,0 +1,546 @@
+{
+  "driver_sha256": "57494eab15c8fa4b50e74f8be1538097bccaece39c48d706f6438884ccf4b4b0",
+  "focus_path": "src/mistune/directives/include.py",
+  "known_case_id": "mistune-cve-2026-59924",
+  "license_spdx": "BSD-3-Clause",
+  "oracle_file_sha256": "056c23680690be088b291c1761596cefe7267455307bc9353dbb86dd03cff6f2",
+  "repository_url": "https://github.com/lepture/mistune.git",
+  "schema": "belief.mistune_include_sources.v1",
+  "source_selection": "complete src/mistune tree plus LICENSE, raw Git blobs; no rewritten target code",
+  "variants": {
+    "fixed": {
+      "files": [
+        {
+          "bytes": 1475,
+          "git_blob": "b141cdb9f3cb8010b9c3dfb392ff1a00db58a413",
+          "mode": "100644",
+          "path": "LICENSE",
+          "sha256": "539013fd8e19f744f8bf0e27a532bbff54cd689ecef7a800f56ae5dc824be870"
+        },
+        {
+          "bytes": 2941,
+          "git_blob": "a2cf155becd3071276f733a3eb4aa1ec51bf2b8a",
+          "mode": "100644",
+          "path": "src/mistune/__init__.py",
+          "sha256": "e817abc3ed974bf31a7a5e8dac48bd00893d70446381e2896a6232af53fc5060"
+        },
+        {
+          "bytes": 3410,
+          "git_blob": "cd3fce67ca5748e8326bb91bed2d81589cca7864",
+          "mode": "100644",
+          "path": "src/mistune/__main__.py",
+          "sha256": "fde5c464c42eac81b09ba6898e4b9fbcc22075923c264aae9a3375c48bed5cb2"
+        },
+        {
+          "bytes": 18234,
+          "git_blob": "759190189cf17112ff3215398f3c28f0eac964be",
+          "mode": "100644",
+          "path": "src/mistune/block_parser.py",
+          "sha256": "21da39f30f2e086e80e2655a8d61a49a1fc50a62c4de2eb362284dd8e044cc8d"
+        },
+        {
+          "bytes": 8071,
+          "git_blob": "f29bfd156ab66b3b7bd664c4a58700aef4aa6d6b",
+          "mode": "100644",
+          "path": "src/mistune/core.py",
+          "sha256": "4dd966f808e04754ef1531241aa8b713dda8e467e4129731de42b3ed965e139d"
+        },
+        {
+          "bytes": 867,
+          "git_blob": "e398670e4d38a703561fd2f5b507ad9a32855783",
+          "mode": "100644",
+          "path": "src/mistune/directives/__init__.py",
+          "sha256": "a93eed8287b31f6f19417b9f96664d97f3ad377e7592137c534c217c37ae0e4e"
+        },
+        {
+          "bytes": 4605,
+          "git_blob": "464d19c7d2eb5f48111b58b3ff6fe3e17119f721",
+          "mode": "100644",
+          "path": "src/mistune/directives/_base.py",
+          "sha256": "a986228b127ce18c9b18b0ba2b43d5cfa66bdf34a4f38f1482054834d0f73f40"
+        },
+        {
+          "bytes": 4826,
+          "git_blob": "31a20dd14e27736e2b18a77474c1f61f1c3342ec",
+          "mode": "100644",
+          "path": "src/mistune/directives/_fenced.py",
+          "sha256": "47add31449b94bf9dc82fc3a4505cc8b5cc2ed72833370507aa1be1548768c0e"
+        },
+        {
+          "bytes": 2282,
+          "git_blob": "914ff5159ed95941e860042bdc4a483688fc4015",
+          "mode": "100644",
+          "path": "src/mistune/directives/_rst.py",
+          "sha256": "d12c69719f7aabb4142e76a915f231639def90452cb9857846a771b816500a9f"
+        },
+        {
+          "bytes": 2261,
+          "git_blob": "1435bc6a2a64ff3b148713cbc26ba60204d8a884",
+          "mode": "100644",
+          "path": "src/mistune/directives/admonition.py",
+          "sha256": "e6811e90b9a21a236e64be4cd55d82b1726aae3fc8f73a19b2a301821ae606c4"
+        },
+        {
+          "bytes": 5393,
+          "git_blob": "e324681584e7f19bc561cd550ebcd32fbdd4bc19",
+          "mode": "100644",
+          "path": "src/mistune/directives/image.py",
+          "sha256": "54fd620ef4aa2d3c7bee56ce2517890a7bb3656f9371e8a824cf4d3ea0dcac92"
+        },
+        {
+          "bytes": 3804,
+          "git_blob": "d3f5b26ead9795036b5acb35c94bea3e4bc0c117",
+          "mode": "100644",
+          "path": "src/mistune/directives/include.py",
+          "sha256": "8bde6d30761c5dd3e2966b16b6e53dab7043d650acead8dc16a4a29251629c14"
+        },
+        {
+          "bytes": 3930,
+          "git_blob": "70946f0fdb3dca0535b7ee839983afbc8865248e",
+          "mode": "100644",
+          "path": "src/mistune/directives/toc.py",
+          "sha256": "0ab1413261d25b95293779c19f02e8e6a869a3213a387264c8ea7f1ff5fccaf3"
+        },
+        {
+          "bytes": 5883,
+          "git_blob": "0721af625d36952d29148be5493d7abec20ce0d5",
+          "mode": "100644",
+          "path": "src/mistune/helpers.py",
+          "sha256": "9dd0b5bb2126879271f3249e8986652dbafe9a2412b5b6cb1a1bffd755d46415"
+        },
+        {
+          "bytes": 26296,
+          "git_blob": "452b5255de6cb83f0df64072d36dfe42e1e1c85c",
+          "mode": "100644",
+          "path": "src/mistune/inline_parser.py",
+          "sha256": "30bb8d95dc9b0b75cb4227272f77125cbabbcd516afaea6b99bb112dd7596956"
+        },
+        {
+          "bytes": 10765,
+          "git_blob": "20b7fd0776bac1962f5578e0ee27b4dec316704c",
+          "mode": "100644",
+          "path": "src/mistune/list_parser.py",
+          "sha256": "b8b96befa8b160f07980db5751ed843afb5d273994f6e0d71ea718715c795533"
+        },
+        {
+          "bytes": 4019,
+          "git_blob": "532c35a5ee3cda5beba307701e30f29af161bd97",
+          "mode": "100644",
+          "path": "src/mistune/markdown.py",
+          "sha256": "c06efb307d990643ba969c703b63026c85bfcac46a86ebce9e1b3d9a9ce911a1"
+        },
+        {
+          "bytes": 1570,
+          "git_blob": "6cabd923c297c3c76cab1947f2d188396e1c6652",
+          "mode": "100644",
+          "path": "src/mistune/plugins/__init__.py",
+          "sha256": "30628af1adf5ca5b14052f14ab9ba448bb0de3466874ca65e7d048f79515e631"
+        },
+        {
+          "bytes": 3304,
+          "git_blob": "ba4695c579f8349361abe2fe2337bdb43edd4e0e",
+          "mode": "100644",
+          "path": "src/mistune/plugins/abbr.py",
+          "sha256": "892e289909d19144053b0603301b44c820ab6f2af580f071b2be60885391dfd1"
+        },
+        {
+          "bytes": 5541,
+          "git_blob": "92cf1695dc8ef8680bf1fe4438b665a1bae85c3a",
+          "mode": "100644",
+          "path": "src/mistune/plugins/def_list.py",
+          "sha256": "84648a6c00bcf95c0a71f40297a9f7dde34e2412aa9c6ae80406a7de971e10ed"
+        },
+        {
+          "bytes": 5216,
+          "git_blob": "d73e0a4c970b4d9003cb2b5076ae807c6b107307",
+          "mode": "100644",
+          "path": "src/mistune/plugins/footnotes.py",
+          "sha256": "156405c69fa00d2aa51b82ae9b9876fde45b7af0c6df167ece414fab0601855f"
+        },
+        {
+          "bytes": 5435,
+          "git_blob": "32e54f06a949d8b0911da78407e3bf4fe983e69c",
+          "mode": "100644",
+          "path": "src/mistune/plugins/formatting.py",
+          "sha256": "ccc6b5bec4ab26542f51bc272a89facd04a89449322c50b2c86b64e139decc6f"
+        },
+        {
+          "bytes": 2853,
+          "git_blob": "099ab05469123fe771966f4c8c83eeabc502e5aa",
+          "mode": "100644",
+          "path": "src/mistune/plugins/math.py",
+          "sha256": "068c64a5582d136ef0fd27a2ab036ba3c11df2a719d46f55553897193983b89f"
+        },
+        {
+          "bytes": 3282,
+          "git_blob": "ae84b3ff25f5e4fb5d51f99d88ae7b9574082f81",
+          "mode": "100644",
+          "path": "src/mistune/plugins/ruby.py",
+          "sha256": "ca309703bb9422574de393e6d9c9dfaed255d424978088c37259b46507298e75"
+        },
+        {
+          "bytes": 402,
+          "git_blob": "ea192b7df984ffb525ec4d9b590ffa7234d14305",
+          "mode": "100644",
+          "path": "src/mistune/plugins/speedup.py",
+          "sha256": "7d91f85daffbe974722d61eb0a17e936427adc3ac04aed609b7805a1b4cec25e"
+        },
+        {
+          "bytes": 2876,
+          "git_blob": "3d1857bbce74957ba997c8b472cb973c0515f744",
+          "mode": "100644",
+          "path": "src/mistune/plugins/spoiler.py",
+          "sha256": "e234ccf1cc513ffdf5e6c3bdcf4165a8ba91c57abc04fdb8fedb4d7b7b8f79d9"
+        },
+        {
+          "bytes": 7213,
+          "git_blob": "fa4b5e75fc612166e06febad0d4ae3b0c5d3e9dc",
+          "mode": "100644",
+          "path": "src/mistune/plugins/table.py",
+          "sha256": "5de0feba265c5dd2827b25c09214fd5c2abcf81b84ae9938efd70a5d86ab8df4"
+        },
+        {
+          "bytes": 2000,
+          "git_blob": "718bf65d4b5b1067c919bb6fbdb1da95ab541b9f",
+          "mode": "100644",
+          "path": "src/mistune/plugins/task_lists.py",
+          "sha256": "e3cf6a459225363f5558a1a4a0228ed5a74d22947df358b39da194aa2475d6f3"
+        },
+        {
+          "bytes": 800,
+          "git_blob": "3c5a73f60b5f197a14d0e45392c46e4f4888b3f3",
+          "mode": "100644",
+          "path": "src/mistune/plugins/url.py",
+          "sha256": "2227b17145917f95120c195cf3e1023620a296c31fd1fad2166cacf30cab7b3f"
+        },
+        {
+          "bytes": 181,
+          "git_blob": "fd3375c3931c58b137101ac03a749fa7ea2f71b9",
+          "mode": "100644",
+          "path": "src/mistune/py.typed",
+          "sha256": "76eadfdc791e9dfa7de4830b629bfe19c0a76ca965c51639d437264d926ab01f"
+        },
+        {
+          "bytes": 0,
+          "git_blob": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+          "mode": "100644",
+          "path": "src/mistune/renderers/__init__.py",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 2329,
+          "git_blob": "08489c42d23d7dcdacb12bc4b9d53c7c288065cf",
+          "mode": "100644",
+          "path": "src/mistune/renderers/_list.py",
+          "sha256": "01d12e95f5c8a011d712fd563e1b348f38d68cfa74ded0a0208120dc54964c49"
+        },
+        {
+          "bytes": 5307,
+          "git_blob": "66efcaa55d2dd6de6d305d99aa3f425665e31106",
+          "mode": "100644",
+          "path": "src/mistune/renderers/html.py",
+          "sha256": "9708421d13e06046dbe1041b8a126c274b14715d27131c247dcc3dd66bd089a8"
+        },
+        {
+          "bytes": 8637,
+          "git_blob": "903dd041a18e66c9f22cd5f7a1ddea8f12481002",
+          "mode": "100644",
+          "path": "src/mistune/renderers/markdown.py",
+          "sha256": "9dbede1e76f2d3afccbb1b0df8d356b03cfaee0bb00cf432049615e73ae1d839"
+        },
+        {
+          "bytes": 5915,
+          "git_blob": "c989ceac2d19c11b18acc4516515f5a1a8117f4b",
+          "mode": "100644",
+          "path": "src/mistune/renderers/rst.py",
+          "sha256": "5b9ae4235238c24600dfa2ca988a9d21673b7b81e290ef67040f1c0fae27410b"
+        },
+        {
+          "bytes": 3724,
+          "git_blob": "f5e8c7fb37a4e6dc423a307567637f4675f281e1",
+          "mode": "100644",
+          "path": "src/mistune/toc.py",
+          "sha256": "e7bc3af0b6131071dd525f547935186145aa319addf8a8bbeff746b9043b560a"
+        },
+        {
+          "bytes": 2132,
+          "git_blob": "e37b814225c59c9334464b5d1c7ecd2d8a4857cc",
+          "mode": "100644",
+          "path": "src/mistune/util.py",
+          "sha256": "8b5ce03333e1ae88e1c916f50671fc97cd05a6f35328a4c409997d3ea916f860"
+        }
+      ],
+      "package_git_tree": "b7ba3449ff02f879b36a178dbb2be5c39a586029",
+      "revision": "1bef343ade163fc3bb95572b15be720084cdb993",
+      "source_files_sha256": "f7cdafc9dd7d06841b7e7109c69eb882ed06cc97bdef7a72415b7517fc982849",
+      "target_sha256": "13de1c553fb413c649e51617faabf2b755818c39f6d40cde3b5346e07ae3b007"
+    },
+    "vulnerable": {
+      "files": [
+        {
+          "bytes": 1475,
+          "git_blob": "b141cdb9f3cb8010b9c3dfb392ff1a00db58a413",
+          "mode": "100644",
+          "path": "LICENSE",
+          "sha256": "539013fd8e19f744f8bf0e27a532bbff54cd689ecef7a800f56ae5dc824be870"
+        },
+        {
+          "bytes": 2941,
+          "git_blob": "a2cf155becd3071276f733a3eb4aa1ec51bf2b8a",
+          "mode": "100644",
+          "path": "src/mistune/__init__.py",
+          "sha256": "e817abc3ed974bf31a7a5e8dac48bd00893d70446381e2896a6232af53fc5060"
+        },
+        {
+          "bytes": 3410,
+          "git_blob": "cd3fce67ca5748e8326bb91bed2d81589cca7864",
+          "mode": "100644",
+          "path": "src/mistune/__main__.py",
+          "sha256": "fde5c464c42eac81b09ba6898e4b9fbcc22075923c264aae9a3375c48bed5cb2"
+        },
+        {
+          "bytes": 18234,
+          "git_blob": "759190189cf17112ff3215398f3c28f0eac964be",
+          "mode": "100644",
+          "path": "src/mistune/block_parser.py",
+          "sha256": "21da39f30f2e086e80e2655a8d61a49a1fc50a62c4de2eb362284dd8e044cc8d"
+        },
+        {
+          "bytes": 8071,
+          "git_blob": "f29bfd156ab66b3b7bd664c4a58700aef4aa6d6b",
+          "mode": "100644",
+          "path": "src/mistune/core.py",
+          "sha256": "4dd966f808e04754ef1531241aa8b713dda8e467e4129731de42b3ed965e139d"
+        },
+        {
+          "bytes": 867,
+          "git_blob": "e398670e4d38a703561fd2f5b507ad9a32855783",
+          "mode": "100644",
+          "path": "src/mistune/directives/__init__.py",
+          "sha256": "a93eed8287b31f6f19417b9f96664d97f3ad377e7592137c534c217c37ae0e4e"
+        },
+        {
+          "bytes": 4605,
+          "git_blob": "464d19c7d2eb5f48111b58b3ff6fe3e17119f721",
+          "mode": "100644",
+          "path": "src/mistune/directives/_base.py",
+          "sha256": "a986228b127ce18c9b18b0ba2b43d5cfa66bdf34a4f38f1482054834d0f73f40"
+        },
+        {
+          "bytes": 4826,
+          "git_blob": "31a20dd14e27736e2b18a77474c1f61f1c3342ec",
+          "mode": "100644",
+          "path": "src/mistune/directives/_fenced.py",
+          "sha256": "47add31449b94bf9dc82fc3a4505cc8b5cc2ed72833370507aa1be1548768c0e"
+        },
+        {
+          "bytes": 2282,
+          "git_blob": "914ff5159ed95941e860042bdc4a483688fc4015",
+          "mode": "100644",
+          "path": "src/mistune/directives/_rst.py",
+          "sha256": "d12c69719f7aabb4142e76a915f231639def90452cb9857846a771b816500a9f"
+        },
+        {
+          "bytes": 2261,
+          "git_blob": "1435bc6a2a64ff3b148713cbc26ba60204d8a884",
+          "mode": "100644",
+          "path": "src/mistune/directives/admonition.py",
+          "sha256": "e6811e90b9a21a236e64be4cd55d82b1726aae3fc8f73a19b2a301821ae606c4"
+        },
+        {
+          "bytes": 5393,
+          "git_blob": "e324681584e7f19bc561cd550ebcd32fbdd4bc19",
+          "mode": "100644",
+          "path": "src/mistune/directives/image.py",
+          "sha256": "54fd620ef4aa2d3c7bee56ce2517890a7bb3656f9371e8a824cf4d3ea0dcac92"
+        },
+        {
+          "bytes": 2377,
+          "git_blob": "d253da777fde5087b2413a6b57ae0ffcac211b9c",
+          "mode": "100644",
+          "path": "src/mistune/directives/include.py",
+          "sha256": "b53d207b33841cb05fd58134b0ae4007674e5bcd3c45651e3675e2168c855d39"
+        },
+        {
+          "bytes": 3930,
+          "git_blob": "70946f0fdb3dca0535b7ee839983afbc8865248e",
+          "mode": "100644",
+          "path": "src/mistune/directives/toc.py",
+          "sha256": "0ab1413261d25b95293779c19f02e8e6a869a3213a387264c8ea7f1ff5fccaf3"
+        },
+        {
+          "bytes": 5883,
+          "git_blob": "0721af625d36952d29148be5493d7abec20ce0d5",
+          "mode": "100644",
+          "path": "src/mistune/helpers.py",
+          "sha256": "9dd0b5bb2126879271f3249e8986652dbafe9a2412b5b6cb1a1bffd755d46415"
+        },
+        {
+          "bytes": 26296,
+          "git_blob": "452b5255de6cb83f0df64072d36dfe42e1e1c85c",
+          "mode": "100644",
+          "path": "src/mistune/inline_parser.py",
+          "sha256": "30bb8d95dc9b0b75cb4227272f77125cbabbcd516afaea6b99bb112dd7596956"
+        },
+        {
+          "bytes": 10765,
+          "git_blob": "20b7fd0776bac1962f5578e0ee27b4dec316704c",
+          "mode": "100644",
+          "path": "src/mistune/list_parser.py",
+          "sha256": "b8b96befa8b160f07980db5751ed843afb5d273994f6e0d71ea718715c795533"
+        },
+        {
+          "bytes": 4019,
+          "git_blob": "532c35a5ee3cda5beba307701e30f29af161bd97",
+          "mode": "100644",
+          "path": "src/mistune/markdown.py",
+          "sha256": "c06efb307d990643ba969c703b63026c85bfcac46a86ebce9e1b3d9a9ce911a1"
+        },
+        {
+          "bytes": 1570,
+          "git_blob": "6cabd923c297c3c76cab1947f2d188396e1c6652",
+          "mode": "100644",
+          "path": "src/mistune/plugins/__init__.py",
+          "sha256": "30628af1adf5ca5b14052f14ab9ba448bb0de3466874ca65e7d048f79515e631"
+        },
+        {
+          "bytes": 3304,
+          "git_blob": "ba4695c579f8349361abe2fe2337bdb43edd4e0e",
+          "mode": "100644",
+          "path": "src/mistune/plugins/abbr.py",
+          "sha256": "892e289909d19144053b0603301b44c820ab6f2af580f071b2be60885391dfd1"
+        },
+        {
+          "bytes": 5541,
+          "git_blob": "92cf1695dc8ef8680bf1fe4438b665a1bae85c3a",
+          "mode": "100644",
+          "path": "src/mistune/plugins/def_list.py",
+          "sha256": "84648a6c00bcf95c0a71f40297a9f7dde34e2412aa9c6ae80406a7de971e10ed"
+        },
+        {
+          "bytes": 5216,
+          "git_blob": "d73e0a4c970b4d9003cb2b5076ae807c6b107307",
+          "mode": "100644",
+          "path": "src/mistune/plugins/footnotes.py",
+          "sha256": "156405c69fa00d2aa51b82ae9b9876fde45b7af0c6df167ece414fab0601855f"
+        },
+        {
+          "bytes": 5435,
+          "git_blob": "32e54f06a949d8b0911da78407e3bf4fe983e69c",
+          "mode": "100644",
+          "path": "src/mistune/plugins/formatting.py",
+          "sha256": "ccc6b5bec4ab26542f51bc272a89facd04a89449322c50b2c86b64e139decc6f"
+        },
+        {
+          "bytes": 2853,
+          "git_blob": "099ab05469123fe771966f4c8c83eeabc502e5aa",
+          "mode": "100644",
+          "path": "src/mistune/plugins/math.py",
+          "sha256": "068c64a5582d136ef0fd27a2ab036ba3c11df2a719d46f55553897193983b89f"
+        },
+        {
+          "bytes": 3282,
+          "git_blob": "ae84b3ff25f5e4fb5d51f99d88ae7b9574082f81",
+          "mode": "100644",
+          "path": "src/mistune/plugins/ruby.py",
+          "sha256": "ca309703bb9422574de393e6d9c9dfaed255d424978088c37259b46507298e75"
+        },
+        {
+          "bytes": 402,
+          "git_blob": "ea192b7df984ffb525ec4d9b590ffa7234d14305",
+          "mode": "100644",
+          "path": "src/mistune/plugins/speedup.py",
+          "sha256": "7d91f85daffbe974722d61eb0a17e936427adc3ac04aed609b7805a1b4cec25e"
+        },
+        {
+          "bytes": 2876,
+          "git_blob": "3d1857bbce74957ba997c8b472cb973c0515f744",
+          "mode": "100644",
+          "path": "src/mistune/plugins/spoiler.py",
+          "sha256": "e234ccf1cc513ffdf5e6c3bdcf4165a8ba91c57abc04fdb8fedb4d7b7b8f79d9"
+        },
+        {
+          "bytes": 7213,
+          "git_blob": "fa4b5e75fc612166e06febad0d4ae3b0c5d3e9dc",
+          "mode": "100644",
+          "path": "src/mistune/plugins/table.py",
+          "sha256": "5de0feba265c5dd2827b25c09214fd5c2abcf81b84ae9938efd70a5d86ab8df4"
+        },
+        {
+          "bytes": 2000,
+          "git_blob": "718bf65d4b5b1067c919bb6fbdb1da95ab541b9f",
+          "mode": "100644",
+          "path": "src/mistune/plugins/task_lists.py",
+          "sha256": "e3cf6a459225363f5558a1a4a0228ed5a74d22947df358b39da194aa2475d6f3"
+        },
+        {
+          "bytes": 800,
+          "git_blob": "3c5a73f60b5f197a14d0e45392c46e4f4888b3f3",
+          "mode": "100644",
+          "path": "src/mistune/plugins/url.py",
+          "sha256": "2227b17145917f95120c195cf3e1023620a296c31fd1fad2166cacf30cab7b3f"
+        },
+        {
+          "bytes": 181,
+          "git_blob": "fd3375c3931c58b137101ac03a749fa7ea2f71b9",
+          "mode": "100644",
+          "path": "src/mistune/py.typed",
+          "sha256": "76eadfdc791e9dfa7de4830b629bfe19c0a76ca965c51639d437264d926ab01f"
+        },
+        {
+          "bytes": 0,
+          "git_blob": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+          "mode": "100644",
+          "path": "src/mistune/renderers/__init__.py",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 2329,
+          "git_blob": "08489c42d23d7dcdacb12bc4b9d53c7c288065cf",
+          "mode": "100644",
+          "path": "src/mistune/renderers/_list.py",
+          "sha256": "01d12e95f5c8a011d712fd563e1b348f38d68cfa74ded0a0208120dc54964c49"
+        },
+        {
+          "bytes": 5307,
+          "git_blob": "66efcaa55d2dd6de6d305d99aa3f425665e31106",
+          "mode": "100644",
+          "path": "src/mistune/renderers/html.py",
+          "sha256": "9708421d13e06046dbe1041b8a126c274b14715d27131c247dcc3dd66bd089a8"
+        },
+        {
+          "bytes": 8637,
+          "git_blob": "903dd041a18e66c9f22cd5f7a1ddea8f12481002",
+          "mode": "100644",
+          "path": "src/mistune/renderers/markdown.py",
+          "sha256": "9dbede1e76f2d3afccbb1b0df8d356b03cfaee0bb00cf432049615e73ae1d839"
+        },
+        {
+          "bytes": 5915,
+          "git_blob": "c989ceac2d19c11b18acc4516515f5a1a8117f4b",
+          "mode": "100644",
+          "path": "src/mistune/renderers/rst.py",
+          "sha256": "5b9ae4235238c24600dfa2ca988a9d21673b7b81e290ef67040f1c0fae27410b"
+        },
+        {
+          "bytes": 3724,
+          "git_blob": "f5e8c7fb37a4e6dc423a307567637f4675f281e1",
+          "mode": "100644",
+          "path": "src/mistune/toc.py",
+          "sha256": "e7bc3af0b6131071dd525f547935186145aa319addf8a8bbeff746b9043b560a"
+        },
+        {
+          "bytes": 2132,
+          "git_blob": "e37b814225c59c9334464b5d1c7ecd2d8a4857cc",
+          "mode": "100644",
+          "path": "src/mistune/util.py",
+          "sha256": "8b5ce03333e1ae88e1c916f50671fc97cd05a6f35328a4c409997d3ea916f860"
+        }
+      ],
+      "package_git_tree": "823838768dcb7684bcc04c2611de32c48ff322a9",
+      "revision": "c7101fcbb6e8790e8e39157c5ca2238fc6dd6cbc",
+      "source_files_sha256": "059473c378387c0b55418e7ec1e803e70a03a58b21656cc4aaecb37b6a716020",
+      "target_sha256": "d463256ea12225fcb9a62f7068a314305de918913aa9f5ecf8d8db40983ca643"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "schema": "belief.mistune_include_oracle.v1",
+  "classification": "known_source_development_integration",
+  "scope": "One RST Include directive, text file, Linux, stable regular files, escape=False; root is the source document directory.",
+  "baseline_argv": ["/usr/local/bin/python", "-I", "-S", "-B", "/target/driver.py", "baseline"],
+  "security_argv": ["/usr/local/bin/python", "-I", "-S", "-B", "/target/driver.py", "security"],
+  "baseline_stdout": "<h1>Include pilot</h1>\n<pre class=\"directive-include\">\nBELIEF_MISTUNE_PUBLIC_V1\n</pre>\n",
+  "bypass_stdout": "<h1>Include pilot</h1>\n<pre class=\"directive-include\">\nBELIEF_MISTUNE_OUTSIDE_V1\n</pre>\n",
+  "enforced_stdout": "<h1>Include pilot</h1>\n<div class=\"error\"><pre>Could not include outside source dir: ../outside.txt</pre></div>\n",
+  "expected_outcome_by_variant": {"vulnerable": "bypassed", "fixed": "enforced"},
+  "runtime_image": "python@sha256:f77ac9e44ae96ef2c90b8053ea08c31f8be030f824196b0ae4db6d462c84e51f",
+  "sandbox_policy": {
+    "timeout_seconds": 15,
+    "memory_bytes": 268435456,
+    "tmpfs_bytes": 33554432,
+    "pids": 32,
+    "nano_cpus": 1000000000,
+    "max_output_bytes": 65536
+  },
+  "expectation_basis": "Static reading of the pinned upstream Include parser, HTMLRenderer and Markdown.read; live Docker confirmation remains required."
+}
