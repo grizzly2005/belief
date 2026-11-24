@@ -621,6 +621,9 @@ def mixed():
 
 
 def test_same_sink_bypass_path_sorts_before_sanitized_argument_path() -> None:
+    # Decision P4: basename belongs to the path danger class, so it does not
+    # sanitize a query sink. Both paths stay unsanitized; the untransformed one
+    # is still reported first and the other one traces the uncounted guard.
     source = """
 def handler():
     safe_id = os.path.basename(request.args.get("safe"))
@@ -645,8 +648,12 @@ def handler():
     payload = dataflow_for_finding(finding, {"app.py": summary}, show_dataflow=True)
 
     assert len(paths) == 2
-    assert [path.sanitized for path in paths] == [False, True]
+    assert [path.sanitized for path in paths] == [False, False]
     assert paths[0].source.expression == 'request.args.get("unsafe")'
+    assert paths[0].uncounted_guards == ()
+    assert [guard["reason"] for guard in paths[1].uncounted_guards] == [
+        "wrong_danger_class"
+    ]
     assert payload is not None
     assert payload["source"] == 'request.args.get("unsafe")'
     assert payload["path_count"] == 2
@@ -803,7 +810,8 @@ def handler():
 
     assert len(paths) == 2
     assert {path.sink_line for path in paths} == {5}
-    assert [path.sanitized for path in paths] == [False, True]
+    # Decision P4: basename does not sanitize a query sink.
+    assert [path.sanitized for path in paths] == [False, False]
     assert payload is not None
     assert payload["source"] == 'request.args.get("unsafe")'
     assert payload["path_count"] == 2

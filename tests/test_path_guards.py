@@ -105,22 +105,64 @@ def test_direct_attribute_root_is_not_more_trusted_than_its_alias():
     assert scan_source(source, "synthetic_paths.py")
 
 
-def test_different_fields_of_a_parameter_do_not_prove_root_trust():
+def test_different_fields_of_a_parameter_credit_the_root_under_a_visible_assumption():
+    # Decision P3: a root read from a distinct attribute of the value's source
+    # object is credited, but only under a stated, unverified assumption.
     source = "import os\ndef include(ctx):\n    root = os.path.dirname(os.path.realpath(ctx.env['file']))\n    rel = ctx.attrs['path']\n    dest = os.path.realpath(os.path.join(root, rel))\n    if os.path.isabs(rel) or os.path.commonpath([root, dest]) != root:\n        return\n    open(dest)\n"
     path = analyze_source_dataflow(source, "synthetic_paths.py").paths[0]
-    assert not path.guarantees
-    assert any(
-        item.get("root_trust", {}).get("value") == "parameter_unknown"
-        for item in path.guard_rejections
+    assert path.guarantees
+    assert path.sanitized is True
+    assert tuple(path.assumptions) == ("root.attribute_not_controlled_by_value_input",)
+    [record] = path.guard_assumptions
+    assert record["schema"] == "guard_assumption.v1"
+    assert record["reason"] == "root_same_object"
+    assert record["root_value_relation"] == "distinct_attribute"
+    assert record["root_trust"]["value"] == "parameter_unknown"
+    assert record["root_access"] == ["ctx.env['file']"]
+    assert record["value_access"] == ["ctx.attrs['path']"]
+    assert record["sink_line"] == path.sink_line
+    assert not any(item["reason"] == "root_parameter_unknown" for item in path.guard_rejections)
+    payload = path.to_dict()
+    assert payload["assumptions"] == ["root.attribute_not_controlled_by_value_input"]
+    assert payload["guard_assumptions"] == [record]
+
+
+def test_root_from_the_same_attribute_as_the_value_is_tainted():
+    # Decision P3, negative side (fixture F6.7): root and value both come from
+    # ctx.env['file'], so the root is controlled by the same input.
+    source = "import os\ndef include(ctx):\n    requested = ctx.env['file']\n    root = os.path.dirname(os.path.realpath(requested))\n    dest = os.path.realpath(os.path.join(root, requested))\n    if os.path.isabs(requested) or os.path.commonpath([root, dest]) != root:\n        return\n    open(dest)\n"
+    path = analyze_source_dataflow(source, "synthetic_paths.py").paths[0]
+    assert not path.counted_guarantees
+    assert path.sanitized is False
+    assert path.guard_assumptions == ()
+    reasons = {item["reason"] for item in path.guard_rejections}
+    assert "root_tainted" in reasons
+    assert "root_same_object" not in reasons
+
+
+@pytest.mark.parametrize(
+    "prelude",
+    [
+        # The root's source attribute is rebound by a loop target.
+        "for ctx in contexts:\n    pass\n",
+        # The object is mutated in place through an alias before the read.
+        "alias = ctx\nalias.env = ctx.attrs\n",
+    ],
+)
+def test_unstable_source_object_never_earns_the_distinct_attribute_credit(prelude):
+    body = (
+        prelude
+        + "root = os.path.dirname(os.path.realpath(ctx.env['file']))\n"
+        "rel = ctx.attrs['path']\n"
+        "dest = os.path.realpath(os.path.join(root, rel))\n"
+        "if os.path.isabs(rel) or os.path.commonpath([root, dest]) != root:\n"
+        "    return\n"
+        "open(dest)\n"
     )
-    conditional = next(
-        item["conditional_containment"]
-        for item in path.guard_rejections
-        if "conditional_containment" in item
-    )
-    assert conditional["credited"] is False
-    assert conditional["effect"]["dominates_sink"] is True
-    assert conditional["effect"]["state_property"] == "path.contained_in_root"
+    source = "import os\ndef include(ctx, contexts):\n" + indent(body, "    ")
+    path = analyze_source_dataflow(source, "synthetic_paths.py").paths[0]
+    assert not path.counted_guarantees
+    assert path.guard_assumptions == ()
 
 
 def test_shadowed_os_namespace_cannot_assert_realpath_resolution():

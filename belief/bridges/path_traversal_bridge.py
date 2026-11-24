@@ -33,9 +33,9 @@ from typing import Any, Dict, List, Set
 from .belief_adapter import BridgeResult
 from ..path_guards import (
     describe_path, path_value_name, root_identity,
-    suite_terminates,
+    suite_effect, suite_terminates,
     classify_root_trust, containment_branch_facts, shadowed_path_symbols, qualified_name,
-    ModulePathIndex,
+    ModulePathIndex, NoReturnIndex,
 )
 from ..security_taxonomy import source_names
 from ..python_api_models import PythonApiBindings, SelectedPath
@@ -104,8 +104,13 @@ class _PathTraversalVisitor(ast.NodeVisitor):
         self._local_path_shadows: list[set[str]] = []
         self._module_path_index = None
         self._root_source_patterns = tuple(pattern.lower() for pattern in source_names())
+        self._noreturn = None
+        # One list per enclosing loop: scopes that leave an iteration through
+        # ``continue``/``break`` and therefore reach the code after the loop.
+        self._loop_exits: list[list[dict]] = []
 
     def visit_Module(self, node):
+        self._noreturn = NoReturnIndex(node)
         self._api_bindings = PythonApiBindings(node)
         self._module_path_index = ModulePathIndex(node, self._root_source_kind)
         self._module_path_shadows = self._module_path_index.shadowed
@@ -170,9 +175,12 @@ class _PathTraversalVisitor(ast.NodeVisitor):
         self._scopes.append(scope)
         self._local_path_shadows.append(shadowed_path_symbols(node.body))
         self._contexts.append("function")
+        # ``continue``/``break`` never cross a function boundary.
+        enclosing_loops, self._loop_exits = self._loop_exits, []
         try:
             self.generic_visit(node)
         finally:
+            self._loop_exits = enclosing_loops
             self._contexts.pop()
             self._scopes.pop()
             self._local_path_shadows.pop()
@@ -321,17 +329,22 @@ class _PathTraversalVisitor(ast.NodeVisitor):
                     self._current_scope()[name].update({"sanitized": True, "tainted": False, "contained": True})
             for statement in branch:
                 self.visit(statement)
-                if suite_terminates([statement]):
+                if suite_effect([statement], self._noreturn):
                     break
             branches.append(self._clone_scope(self._current_scope()))
-            if not suite_terminates(branch):
+            effect = suite_effect(branch, self._noreturn)
+            if effect == "loop" and self._loop_exits:
+                # Leaves the iteration only: unreachable for the rest of the
+                # body, still reaching the code after the loop.
+                self._loop_exits[-1].append(branches[-1])
+            elif effect != "function":
                 continuing.append(branches[-1])
         self._scopes[-1] = self._merge_scopes(*(continuing or branches))
 
     def _visit_suite(self, statements):
         for statement in statements:
             self.visit(statement)
-            if suite_terminates([statement]):
+            if suite_effect([statement], self._noreturn):
                 break
 
     def visit_Try(self, node: ast.Try):
@@ -343,7 +356,12 @@ class _PathTraversalVisitor(ast.NodeVisitor):
         body = self._clone_scope(self._current_scope())
         self._visit_suite(node.orelse)
         normal = self._clone_scope(self._current_scope())
-        branches = [] if suite_terminates(node.body) or suite_terminates(node.orelse) else [normal]
+        branches = (
+            []
+            if suite_terminates(node.body, self._noreturn)
+            or suite_terminates(node.orelse, self._noreturn)
+            else [normal]
+        )
         all_states = [before, body, normal]
         for handler in node.handlers:
             # An exception can leave the body before a guard. Do not let a
@@ -352,7 +370,7 @@ class _PathTraversalVisitor(ast.NodeVisitor):
             self._visit_suite(handler.body)
             handled = self._clone_scope(self._current_scope())
             all_states.append(handled)
-            if not suite_terminates(handler.body):
+            if not suite_terminates(handler.body, self._noreturn):
                 branches.append(handled)
         self._scopes[-1] = self._merge_scopes(*(all_states if node.finalbody else branches or all_states))
         self._visit_suite(node.finalbody)
@@ -363,9 +381,14 @@ class _PathTraversalVisitor(ast.NodeVisitor):
             return
         before = self._clone_scope(self._current_scope())
         self.visit(node.test if isinstance(node, ast.While) else node.iter)
-        self._visit_suite(node.body)
+        self._loop_exits.append([])
+        try:
+            self._visit_suite(node.body)
+        finally:
+            early_exits = self._loop_exits.pop()
         # The body may run zero times; a guard in it cannot protect a later sink.
-        self._scopes[-1] = self._merge_scopes(before, self._current_scope())
+        # Iterations left by ``continue``/``break`` reach the code after the loop.
+        self._scopes[-1] = self._merge_scopes(before, self._current_scope(), *early_exits)
         self._visit_suite(node.orelse)
 
     visit_For = _visit_loop
@@ -561,7 +584,8 @@ class _PathTraversalVisitor(ast.NodeVisitor):
         root = root_identity(match.root, lambda key: self._path_binding(key).get("binding_revision", "unbound"))
         root_info = self._path_binding(path_value_name(match.root))
         if (
-            not identity or identity.normalization != "resolved" or not identity.root
+            match.kind == "undelimited_prefix"
+            or not identity or identity.normalization != "resolved" or not identity.root
             or not root or identity.root != root
             or info.get("binding_revision") == "ambiguous"
             or root_info.get("binding_revision") == "ambiguous"

@@ -205,10 +205,22 @@ def assess_audit_case_reportability(
     guard_blockers = blockers_for(guard_results)
     strong_guard = _strong_guard(case, guard_results)
     contradictory_evidence = bool(metadata.get("missing_guards"))
+    # Decisions P2/P3 (reading A): a guard credited under an assumption keeps
+    # its verdict and penalty, but the assumption stays visible, lowers the
+    # confidence and is listed as missing evidence until a verified proof
+    # shows the guard enforced. Conflicting or unresolved proofs verify nothing.
+    assumption_verified = (
+        proof_state == "verified" and "enforced" in verified_outcomes and not positive_outcomes
+    )
+    unverified_assumptions = (
+        _credit_assumptions(metadata) if strong_guard and not assumption_verified else []
+    )
     if strong_guard:
         score -= 40
         legacy_score -= 40
         negative.append("causally applicable security guard detected")
+        if unverified_assumptions:
+            negative.append("guard credited under unverified assumption")
     elif "authentication_only" in guard_blockers:
         negative.append("authentication present without resource authorization")
     if _admin_guard_for_admin_action(case, metadata, guard_results):
@@ -273,6 +285,9 @@ def assess_audit_case_reportability(
         negative.append("verified bypass proof required for reportable candidate")
     if not verified_bypass and not strong_guard:
         missing_evidence.append("verified validation proof")
+    missing_evidence.extend(
+        f"verification of assumption: {item}" for item in unverified_assumptions
+    )
 
     score = max(0, min(100, int(score)))
     legacy_score = max(0, min(100, int(legacy_score)))
@@ -294,6 +309,8 @@ def assess_audit_case_reportability(
         has_path=has_path,
         validation_steps=bool(validation_steps),
     )
+    if unverified_assumptions:
+        confidence = "low"
     return ReportabilityAssessment(
         score=score,
         legacy_score=legacy_score,
@@ -307,6 +324,14 @@ def assess_audit_case_reportability(
         validation_steps=_dedupe(validation_steps),
         guard_applicability=[result.to_dict() for result in guard_results],
         blockers=list(guard_blockers),
+        assumptions=unverified_assumptions,
+    )
+
+
+def _credit_assumptions(metadata: dict) -> list[str]:
+    """Assumption ids a guard credit rests on (decisions P2/P3)."""
+    return _dedupe(
+        sorted(str(item) for item in _as_list(metadata.get("assumptions")) if str(item))
     )
 
 

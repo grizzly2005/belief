@@ -40,9 +40,11 @@ class ReportabilityAssessment:
     validation_steps: list[str] = field(default_factory=list)
     guard_applicability: list[dict] = field(default_factory=list)
     blockers: list[GuardBlocker] = field(default_factory=list)
+    # Decisions P2/P3: assumptions a guard credit rests on, still unverified.
+    assumptions: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        return {
+        payload = {
             "score": int(self.score),
             "legacy_score": int(self.legacy_score),
             "verdict": self.verdict,
@@ -56,6 +58,9 @@ class ReportabilityAssessment:
             "guard_applicability": [dict(item) for item in self.guard_applicability],
             "blockers": list(self.blockers),
         }
+        if self.assumptions:
+            payload["assumptions"] = list(self.assumptions)
+        return payload
 
 
 __all__ = [

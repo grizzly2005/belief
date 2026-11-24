@@ -23,12 +23,13 @@ from .models import (
     Predicate,
     Scope,
 )
-from .security_taxonomy import sanitizer_names, source_names
+from .security_taxonomy import SANITIZER_PATTERNS, sanitizer_names, source_names
 from .path_guards import (
-    ContainmentTest, PathIdentity, classify_containment_test, describe_path,
-    path_value_name, qualified_name, root_identity, suite_terminates,
+    ACCESS_UNBOUND, AccessFact, ContainmentTest, PathIdentity, access_path_key, access_path_text,
+    classify_containment_test, describe_access, describe_path,
+    path_value_name, qualified_name, root_identity, suite_effect,
     classify_root_trust, containment_branch_facts, shadowed_path_symbols,
-    ModulePathIndex,
+    ModulePathIndex, NoReturnIndex,
 )
 from .python_api_models import PythonApiBindings, SelectedPath
 
@@ -112,6 +113,10 @@ class DataFlowPath:
     truncation_reason: str = ""
     guard_rejections: tuple[dict[str, Any], ...] = ()
     source_attribution_ambiguous: bool = False
+    # Credited guards whose credit rests on a stated assumption (P2, P3).
+    guard_assumptions: tuple[dict[str, Any], ...] = ()
+    # Guards a branch merge removed because not every branch carried them.
+    merge_dropped_guards: tuple[DataFlowNode, ...] = ()
 
     @property
     def sink_line(self) -> int | None:
@@ -122,8 +127,77 @@ class DataFlowPath:
         return self.source.line
 
     @property
+    def counted_guarantees(self) -> tuple[DataFlowNode, ...]:
+        """Guarantees that count as counter-evidence for this sink (P1)."""
+        return tuple(node for node in self.guarantees if guarantee_is_counted(node))
+
+    @property
+    def counted_sanitizers(self) -> tuple[DataFlowNode, ...]:
+        """Sanitizers of this sink's danger class (P4)."""
+        return tuple(
+            node for node in self.sanitizers if sanitizer_applies_to_sink(node, self.sink_category)
+        )
+
+    @property
+    def uncounted_guards(self) -> tuple[dict[str, Any], ...]:
+        """Guards seen on the flow that earn no credit, each with its reason."""
+        records = [
+            {
+                "kind": "guarantee",
+                "expression": node.expression,
+                "node_id": node.node_id,
+                "line": node.line,
+                "column": node.column,
+                "reason": "lexical_only",
+            }
+            for node in self.guarantees
+            if not guarantee_is_counted(node)
+        ]
+        records.extend(
+            {
+                "kind": "sanitizer",
+                "expression": node.expression,
+                "node_id": node.node_id,
+                "line": node.line,
+                "column": node.column,
+                "reason": "wrong_danger_class",
+                "danger_class": sanitizer_danger_class(node),
+                "sink_category": self.sink_category,
+            }
+            for node in self.sanitizers
+            if not sanitizer_applies_to_sink(node, self.sink_category)
+        )
+        records.extend(
+            {
+                "kind": node.kind,
+                "expression": node.expression,
+                "node_id": node.node_id,
+                "line": node.line,
+                "column": node.column,
+                "reason": "not_on_every_branch",
+                **(
+                    {"danger_class": sanitizer_danger_class(node)}
+                    if node.kind == "sanitizer"
+                    else {}
+                ),
+                "sink_category": self.sink_category,
+            }
+            for node in self.merge_dropped_guards
+        )
+        return tuple(records)
+
+    @property
+    def assumptions(self) -> tuple[str, ...]:
+        """Assumptions a counted guarantee depends on (P2, P3)."""
+        return _dedupe_strings(
+            str(item)
+            for node in self.counted_guarantees
+            for item in node.metadata.get("assumptions", ())
+        )
+
+    @property
     def sanitized(self) -> bool:
-        return bool(self.sanitizers or self.guarantees)
+        return bool(self.counted_sanitizers or self.counted_guarantees)
 
     @property
     def source_origins(self) -> tuple[DataFlowNode, ...]:
@@ -152,8 +226,8 @@ class DataFlowPath:
             "sink_category": self.sink_category,
             "cwe": self.cwe,
             "intermediate_variables": list(self.intermediate_variables),
-            "sanitizers": [node.expression for node in self.sanitizers],
-            "guarantees": [node.expression for node in self.guarantees],
+            "sanitizers": [node.expression for node in self.counted_sanitizers],
+            "guarantees": [node.expression for node in self.counted_guarantees],
             "missing_sanitizers": list(self.missing_sanitizers),
             "missing_guarantees": list(self.missing_sanitizers),
             "confidence": round(float(self.confidence), 3),
@@ -162,6 +236,7 @@ class DataFlowPath:
             "rejection_reason": self.rejection_reason,
             "truncation_reason": self.truncation_reason,
             "guard_rejections": [dict(item) for item in self.guard_rejections],
+            **_guard_credit_payload(self),
         }
 
 
@@ -235,6 +310,10 @@ class _ExpressionState:
     binding_ambiguous: bool = False
     root_trust: str = "unknown"
     concrete_path: bool = False
+    # P3: parameter data this value may read; None (the default) is unknown.
+    access: AccessFact | None = None
+    # Guards a branch merge removed because not every branch carried them.
+    merge_dropped: tuple[DataFlowNode, ...] = ()
 
     @property
     def active(self) -> bool:
@@ -520,11 +599,24 @@ def dataflow_paths_for_finding(
     if len({_sink_identity(path) for path in paths}) != 1:
         return []
     # Several sources reaching the same sink stay attached; the unsanitized
-    # one is reported first and path_count discloses the others.
+    # one is reported first and path_count discloses the others. Among
+    # unsanitized paths, one with no transformation at all outranks one whose
+    # only guards were not counted (decisions P1/P4): it is the direct witness.
     return sorted(paths, key=lambda path: (
         0 if not path.sanitized else 1,
+        1 if path.sanitizers or path.guarantees else 0,
         _path_sort_key(path),
     ))
+
+
+def finding_operation_anchor(finding: Finding) -> tuple[str, int]:
+    """Function and operation line a producer anchored a finding on.
+
+    The same reading of the finding as the one used to attach a flow to it, so
+    that "this finding has no flow" and "this finding is a step of that flow"
+    are decided from one location.
+    """
+    return _function_key(_finding_function_context(finding)), _finding_explicit_sink_line(finding)
 
 
 def _finding_extent(finding: Finding) -> tuple[int, int] | None:
@@ -617,6 +709,7 @@ class _LocalDataFlowAnalyzer:
         self._current_statement_order = 0
         self._diagnostic_keys: set[tuple[Any, ...]] = set()
         self._global_path_state: dict[str, _ExpressionState] = {}
+        self._environment_mutable = False
         self._path_binding_nodes = 0
         self._path_binding_budget = 4096
         self._path_bindings_incomplete = False
@@ -630,8 +723,18 @@ class _LocalDataFlowAnalyzer:
         self._guard_observation_count = 0
         self._module_path_shadows: set[str] = set()
         self._function_path_shadows: dict[str, set[str]] = {}
+        # P3: names whose access path cannot be trusted in a function (rebound
+        # outside a plain assignment, or a parameter whose data is mutated).
+        self._access_unstable: dict[str, frozenset[str]] = {}
+        self._noreturn: NoReturnIndex | None = None
+        # One list per enclosing loop: states that leave an iteration through
+        # ``continue``/``break`` and therefore reach the code after the loop.
+        self._loop_exit_states: list[list[dict[str, _ExpressionState]]] = []
 
     def analyze(self, module_ast: ast.AST) -> DataFlowSummary:
+        self._noreturn = NoReturnIndex(module_ast)
+        if not self._noreturn.complete:
+            self._diagnose("noreturn_index_truncated", limit=self._noreturn.max_nodes)
         self._api_bindings = PythonApiBindings(module_ast)
         if not self._api_bindings.complete:
             from .semantic.models import AnalysisGap
@@ -649,6 +752,7 @@ class _LocalDataFlowAnalyzer:
         self.return_models = self._collect_return_models(module_ast)
         module_index = ModulePathIndex(module_ast, self._source_kind, self._path_binding_budget)
         self._module_path_shadows = module_index.shadowed
+        self._environment_mutable = module_index.environment_mutable
         self._path_binding_nodes = module_index.nodes_visited
         self._path_bindings_incomplete = not module_index.complete
         self._index_statement_contexts(getattr(module_ast, "body", []))
@@ -690,7 +794,14 @@ class _LocalDataFlowAnalyzer:
         if not self._api_bindings.rejections_complete:
             self.summary.diagnostics.append({"reason": "sink_model_unresolved_observations_truncated", "limit": 128})
         self.summary.paths = [
-            replace(path, guard_rejections=self._guard_rejections_for_path(path))
+            replace(
+                path,
+                guard_rejections=(
+                    *self._guard_rejections_for_path(path),
+                    *self._sanitizer_rejections_for_path(path),
+                ),
+                guard_assumptions=self._guard_assumptions_for_path(path),
+            )
             for path in self.summary.paths
         ]
         diagnostics = tuple(dict(item) for item in self.summary.diagnostics)
@@ -752,7 +863,7 @@ class _LocalDataFlowAnalyzer:
                 self._index_statement_contexts(handler.body, (*context, tag), depth + 1)
 
     def _observe_guard(
-        self, statement, match, state, function, reasons=(), guarantee_id=""
+        self, statement, match, state, function, reasons=(), guarantee_id="", assumptions=()
     ) -> None:
         if self._guard_observation_count >= 1024:
             self._guard_observations_truncated = True
@@ -778,10 +889,25 @@ class _LocalDataFlowAnalyzer:
             ),
             provenance=("local_ast_binding",),
         )
+        relation: dict[str, Any] = {}
+        if trust == "parameter_unknown":
+            # P3: which data of the parameter the root and the value read.
+            root_access = self._access_fact(match.root, state, function)
+            tail = current.path_identity.tail if current.path_identity else None
+            relation = {
+                "root_value_relation": self._root_value_relation(match, state, function),
+                "root_access": sorted(access_path_text(item) for item in root_access.paths)
+                if root_access is not None
+                else None,
+                "value_access": sorted(access_path_text(item) for item in tail)
+                if tail is not None
+                else None,
+            }
         self._guard_observation_count += 1
         observations.append(
             {
                 "schema": "guard_rejection.v1",
+                **relation,
                 "guard_id": _stable_id(
                     self.filename, function, statement.lineno, statement.col_offset, "guard"
                 ),
@@ -803,16 +929,167 @@ class _LocalDataFlowAnalyzer:
                 else "",
                 "safe_suite": f"{statement.lineno}:{statement.col_offset}:"
                 + ("body" if match.contained_if_true else "orelse"),
-                "unsafe_terminates": suite_terminates(
-                    statement.orelse if match.contained_if_true else statement.body
+                # A loop-relative exit also makes the statements that follow
+                # the guard in its own suite unreachable from the unsafe branch.
+                "unsafe_terminates": bool(
+                    suite_effect(
+                        statement.orelse if match.contained_if_true else statement.body,
+                        self._noreturn,
+                    )
                 ),
                 "contained_if_true": match.contained_if_true,
                 "reasons": tuple(dict.fromkeys(reasons)),
                 "binding_revision": _binding_revision(current),
                 "guarantee_id": guarantee_id,
+                "assumptions": tuple(dict(item) for item in assumptions),
                 "context": self._statement_contexts.get(id(statement)),
             }
         )
+
+    def _sanitizer_rejections_for_path(self, path: DataFlowPath) -> tuple[dict[str, Any], ...]:
+        """P4: a sanitizer of another danger class leaves a traced rejection."""
+        sink_name = self._sink_guard_contexts.get(
+            (path.sink.node_id, path.source.node_id), ("", "", None)
+        )[0]
+        records = [
+            {
+                "schema": "guard_rejection.v1",
+                "guard_id": _stable_id(
+                    path.file_path, path.function_name, item["node_id"], "sanitizer",
+                    path.sink.node_id,
+                ),
+                "file": path.file_path,
+                "function": path.function_name,
+                "guard": item["expression"],
+                "line": item["line"],
+                "column": item["column"],
+                "value": sink_name,
+                "check_kind": item["kind"],
+                **({"danger_class": item["danger_class"]} if "danger_class" in item else {}),
+                "sink_category": item["sink_category"],
+                "reason": item["reason"],
+                "reasons": [item["reason"]],
+                "sink_line": path.sink_line,
+            }
+            for item in path.uncounted_guards
+            if item["reason"] in {"wrong_danger_class", "not_on_every_branch"}
+        ]
+        if len(records) > 32:
+            self._guard_observations_truncated = True
+            self._diagnose("guard_observability_truncated", function=path.function_name)
+        return tuple(records[:32])
+
+    def _guard_assumptions_for_path(self, path: DataFlowPath) -> tuple[dict[str, Any], ...]:
+        """Credited guards on this path whose credit rests on an assumption."""
+        counted = {node.node_id for node in path.counted_guarantees}
+        if not counted:
+            return ()
+        records = []
+        for observation in self._guard_observations.get(path.function_name, ()):
+            if observation.get("guarantee_id") not in counted:
+                continue
+            for item in observation.get("assumptions", ()):
+                records.append(
+                    {
+                        "schema": "guard_assumption.v1",
+                        **{
+                            key: observation[key]
+                            for key in (
+                                "guard_id", "file", "function", "guard", "line", "column",
+                                "value", "root", "root_source", "root_source_kind",
+                                "root_trust", "check_kind", "containment_mode",
+                                "guarantee_id",
+                            )
+                        },
+                        **{
+                            key: observation[key]
+                            for key in ("root_value_relation", "root_access", "value_access")
+                            if key in observation
+                        },
+                        **dict(item),
+                        "sink_line": path.sink_line,
+                    }
+                )
+        return tuple(records[:32])
+
+    def _observe_unrecognized_guard(self, statement, name, state, function) -> None:
+        if self._guard_observation_count >= 1024:
+            self._guard_observations_truncated = True
+            return
+        observations = self._guard_observations.setdefault(function, [])
+        if len(observations) >= 256:
+            self._guard_observations_truncated = True
+            self._diagnose("guard_observability_truncated", function=function)
+            return
+        self._guard_observation_count += 1
+        observations.append(
+            {
+                "schema": "guard_rejection.v1",
+                "guard_id": _stable_id(
+                    self.filename,
+                    function,
+                    statement.lineno,
+                    statement.col_offset,
+                    "guard",
+                    "unrecognized",
+                    name,
+                ),
+                "file": self.filename,
+                "function": function,
+                "guard": _source_segment(statement.test, self.source_code),
+                "line": getattr(statement.test, "lineno", statement.lineno),
+                "column": getattr(statement.test, "col_offset", None),
+                "value": name,
+                "check_kind": "unrecognized",
+                "branch_effects": {
+                    "body": suite_effect(statement.body, self._noreturn),
+                    "orelse": suite_effect(statement.orelse, self._noreturn),
+                },
+                "suite_prefix": f"{statement.lineno}:{statement.col_offset}:",
+                "reasons": ("guard_unrecognized",),
+                "binding_revision": _binding_revision(state[name]),
+                "guarantee_id": "",
+                "context": self._statement_contexts.get(id(statement)),
+            }
+        )
+
+    @staticmethod
+    def _unrecognized_guard_rejection(observation, path, sink_name, context):
+        """Report an unmodeled condition only where it could matter to this sink.
+
+        It must test the sink value or a value it derives from, and either
+        enclose the sink or precede it with a branch that leaves the suite.
+        """
+        parent = observation["context"]
+        line = observation["line"]
+        if context is None or parent is None or context[: len(parent)] != parent:
+            return None
+        if observation["value"] != sink_name and observation["value"] not in set(
+            path.intermediate_variables
+        ):
+            return None
+        prefix = observation["suite_prefix"]
+        if len(context) > len(parent) and context[len(parent)].startswith(prefix):
+            position = "encloses_sink"
+        elif (
+            line is not None
+            and path.sink_line is not None
+            and line < path.sink_line
+            and any(observation["branch_effects"].values())
+        ):
+            position = "precedes_sink"
+        else:
+            return None
+        return {
+            key: value
+            for key, value in observation.items()
+            if key not in {"reasons", "context", "guarantee_id", "suite_prefix"}
+        } | {
+            "reason": "guard_unrecognized",
+            "reasons": ["guard_unrecognized"],
+            "position": position,
+            "sink_line": path.sink_line,
+        }
 
     def _guard_rejections_for_path(self, path: DataFlowPath) -> tuple[dict[str, Any], ...]:
         if path.sink_category != "path":
@@ -829,6 +1106,13 @@ class _LocalDataFlowAnalyzer:
                 self._diagnose("guard_observability_truncated", function=path.function_name)
                 break
             self._guard_comparisons += 1
+            if observation["check_kind"] == "unrecognized":
+                rejection = self._unrecognized_guard_rejection(
+                    observation, path, sink_name, context
+                )
+                if rejection is not None:
+                    rejections.append(rejection)
+                continue
             reasons = list(observation["reasons"])
             is_applied = observation["guarantee_id"] in applicable
             if is_applied and not reasons:
@@ -855,6 +1139,7 @@ class _LocalDataFlowAnalyzer:
                     "safe_suite",
                     "unsafe_terminates",
                     "contained_if_true",
+                    "assumptions",
                 }
             } | {
                 "reason": reasons[0],
@@ -874,8 +1159,9 @@ class _LocalDataFlowAnalyzer:
                 observation["safe_suite"],
             )
             past_rejection = in_parent and observation["unsafe_terminates"] and context == parent
-            root_only = set(reasons) <= {
-                "root_tainted",
+            # A root that shares the value's input (P3) cannot be repaired by
+            # a caller model: no conditional containment is offered for it.
+            root_only = "root_tainted" not in reasons and set(reasons) <= {
                 "root_parameter_unknown",
                 "root_trust_unknown",
                 "root_configuration_assumption",
@@ -1007,6 +1293,9 @@ class _LocalDataFlowAnalyzer:
         function = function_name or node.name
         self._function_path_shadows[function] = shadowed_path_symbols(node.body)
         arguments = list(node.args.posonlyargs) + list(node.args.args) + list(node.args.kwonlyargs)
+        self._access_unstable[function] = _access_unstable_names(
+            node, {arg.arg for arg in arguments}
+        )
         is_method = function_name is not None and "." in function_name
         is_static = any(qualified_name(decorator) == "staticmethod" for decorator in node.decorator_list)
         for index, arg in enumerate(arguments):
@@ -1029,11 +1318,19 @@ class _LocalDataFlowAnalyzer:
                 variables=(arg.arg,),
                 confidence=0.55,
                 root_trust="parameter_unknown",
+                access=None
+                if {"*", arg.arg} & self._access_unstable[function]
+                else AccessFact(frozenset({(source.node_id, arg.arg)}), True),
             )
             self.summary.variable_origins[arg.arg] = source
 
-        for stmt in node.body:
-            self._process_stmt(stmt, state, function)
+        # ``continue``/``break`` never cross a function boundary.
+        enclosing_loops, self._loop_exit_states = self._loop_exit_states, []
+        try:
+            for stmt in node.body:
+                self._process_stmt(stmt, state, function)
+        finally:
+            self._loop_exit_states = enclosing_loops
 
     def _process_stmt(
         self,
@@ -1129,6 +1426,7 @@ class _LocalDataFlowAnalyzer:
                 if isinstance(stmt, ast.If)
                 else ()
             )
+            is_loop = not isinstance(stmt, ast.If)
             branch_states: list[dict[str, _ExpressionState]] = []
             all_branch_states: list[dict[str, _ExpressionState]] = []
             for index, branch in enumerate((list(stmt.body), list(stmt.orelse))):
@@ -1137,26 +1435,47 @@ class _LocalDataFlowAnalyzer:
                     match, variable, guarantee = containment
                     if match.contained_if_true == (index == 0):
                         branch_state[variable] = _with_flow_node(branch_state[variable], guarantee)
-                for child in branch:
-                    self._process_stmt(child, branch_state, function)
-                    if suite_terminates([child]):
-                        break
+                loop_body = is_loop and index == 0
+                if loop_body:
+                    self._loop_exit_states.append([])
+                try:
+                    for child in branch:
+                        self._process_stmt(child, branch_state, function)
+                        if suite_effect([child], self._noreturn):
+                            break
+                finally:
+                    # Iterations left early still reach the code after the loop.
+                    early_exits = self._loop_exit_states.pop() if loop_body else []
                 all_branch_states.append(branch_state)
-                if not isinstance(stmt, ast.If) or not suite_terminates(branch):
+                effect = "" if is_loop else suite_effect(branch, self._noreturn)
+                if effect == "loop" and self._loop_exit_states:
+                    self._loop_exit_states[-1].append(branch_state)
+                elif effect != "function":
                     branch_states.append(branch_state)
+                branch_states.extend(early_exits)
             self._merge_control_flow_states(state, branch_states or all_branch_states)
             return
 
         if isinstance(stmt, ast.Try):
-            branches = [list(stmt.body), *(list(handler.body) for handler in stmt.handlers)]
-            if stmt.orelse:
-                branches.append(list(stmt.orelse))
-            branch_states = []
-            for branch in branches:
-                branch_state = dict(state)
-                for child in branch:
-                    self._process_stmt(child, branch_state, function)
-                branch_states.append(branch_state)
+            # ``else`` runs after the whole body; a handler may start after any
+            # body statement, so it starts from the merge of every state the
+            # body can be left in, the entry state included.
+            body_state = dict(state)
+            reached = [dict(state)]
+            for child in stmt.body:
+                self._process_stmt(child, body_state, function)
+                reached.append(dict(body_state))
+            for child in stmt.orelse:
+                self._process_stmt(child, body_state, function)
+            branch_states = [body_state]
+            if stmt.handlers:
+                handler_entry = dict(state)
+                self._merge_control_flow_states(handler_entry, reached)
+                for handler in stmt.handlers:
+                    handler_state = dict(handler_entry)
+                    for child in handler.body:
+                        self._process_stmt(child, handler_state, function)
+                    branch_states.append(handler_state)
             self._merge_control_flow_states(state, branch_states)
             for child in stmt.finalbody:
                 self._process_stmt(child, state, function)
@@ -1175,6 +1494,10 @@ class _LocalDataFlowAnalyzer:
         line: int | None,
     ) -> None:
         target_names = _target_names(target)
+        if isinstance(target, (ast.Tuple, ast.List, ast.Starred)):
+            # P3: an element of an unpacked value is not the value itself, so
+            # it inherits no access path (``a, b = ctx`` may bind one object).
+            expr_state = replace(expr_state, access=None)
         for target_name in target_names:
             if isinstance(target, (ast.Subscript, ast.Attribute)):
                 expr_state = _combine_states(state.get(target_name, _ExpressionState()), expr_state)
@@ -1212,10 +1535,12 @@ class _LocalDataFlowAnalyzer:
         call_stack: tuple[str, ...] = (),
     ) -> _ExpressionState:
         result = self._eval_expr_inner(node, state, function, depth=depth, call_stack=call_stack)
+        access = self._access_fact(node, state, function)
         identity = describe_path(
             node,
             lambda name: self._path_binding(name, state).path_identity,
             lambda name: self._path_symbol_version(name, state, function),
+            access=lambda part: self._access_fact(part, state, function),
         )
         # A predicate protects the checked value, not any later path assembled
         # from it. Only aliases and representation-preserving wrappers retain it.
@@ -1235,7 +1560,29 @@ class _LocalDataFlowAnalyzer:
         concrete_path = node is not None and self._api_bindings.is_concrete_path(
             node, lambda name: state.get(name, _ExpressionState()).concrete_path
         )
-        return replace(result, path_identity=identity, root_trust=trust, concrete_path=concrete_path)
+        return replace(
+            result,
+            path_identity=identity,
+            root_trust=trust,
+            concrete_path=concrete_path,
+            access=access,
+        )
+
+    def _access_fact(self, node: ast.AST | None, state, function: str) -> AccessFact | None:
+        """P3: parameter data ``node`` may read, by access path."""
+        if node is None:
+            return None
+        unstable = self._access_unstable.get(function, frozenset())
+
+        def lookup(name: str) -> object:
+            if "*" in unstable or name.split(".", 1)[0] in unstable:
+                return None
+            binding = state.get(name)
+            if binding is None:
+                return ACCESS_UNBOUND
+            return None if binding.binding_ambiguous else binding.access
+
+        return describe_access(node, lookup, self._source_kind)
 
     def _path_symbol_version(self, name: str, state, function: str) -> str:
         if name in self._module_path_shadows or name in self._function_path_shadows.get(
@@ -1384,6 +1731,10 @@ class _LocalDataFlowAnalyzer:
                     return _ExpressionState()
                 kind = return_model.kind
                 metadata = {"call_name": call_name, "source": "same_file_return_model"}
+                if kind == "sanitizer":
+                    # The helper's own name says nothing about its danger
+                    # class; the sanitizer it returns does (P4).
+                    metadata["sanitizer_call"] = return_model.call_name
                 expression = return_model.expression
                 if kind == "guarantee":
                     expression = return_model.expression or _guarantee_expression(call_name)
@@ -1549,8 +1900,23 @@ class _LocalDataFlowAnalyzer:
             )
             nodes = _dedupe_nodes((*expr_state.nodes, *call_guarantees, sink))
             edges = _edges_for_nodes(nodes)
-            missing = _missing_for_sink(spec, expr_state.sanitizers, guarantees)
-            confidence = _path_confidence(spec, expr_state, guarantees)
+            # Only guards that count for this sink weigh on its verdict: a
+            # lexical containment check (P1) and a sanitizer of another danger
+            # class (P4) are kept as facts, never as counter-evidence.
+            counted_guarantees = tuple(node for node in guarantees if guarantee_is_counted(node))
+            counted_sanitizers = tuple(
+                node
+                for node in _dedupe_nodes(expr_state.sanitizers)
+                if sanitizer_applies_to_sink(node, spec.category)
+            )
+            missing = _missing_for_sink(spec, counted_sanitizers, counted_guarantees)
+            if (
+                missing
+                and spec.category == "path"
+                and len(counted_guarantees) < len(guarantees)
+            ):
+                missing = _dedupe_strings((*missing, SYMLINK_RESOLUTION_MISSING))
+            confidence = _path_confidence(spec, counted_sanitizers, counted_guarantees)
             self.summary.paths.append(DataFlowPath(
                 source=source,
                 sink=sink,
@@ -1563,10 +1929,18 @@ class _LocalDataFlowAnalyzer:
                 guarantees=guarantees,
                 missing_sanitizers=missing,
                 confidence=confidence,
-                review_priority=_review_priority(spec, missing, guarantees, expr_state.sanitizers),
+                review_priority=_review_priority(
+                    spec, missing, counted_guarantees, counted_sanitizers
+                ),
                 sink_category=spec.category,
                 cwe=spec.cwe,
                 source_attribution_ambiguous=expr_state.binding_ambiguous,
+                merge_dropped_guards=tuple(
+                    node
+                    for node in _dedupe_nodes(expr_state.merge_dropped)
+                    if node.node_id
+                    not in {kept.node_id for kept in (*expr_state.sanitizers, *guarantees)}
+                ),
                 diagnostics=tuple(dict(item) for item in self.summary.diagnostics),
                 truncation_reason=next(
                     (
@@ -1671,6 +2045,7 @@ class _LocalDataFlowAnalyzer:
         if not matches:
             pending = [statement.test]
             seen_calls = set()
+            tested_values: list[str] = []
             while pending and self._guard_inspection_nodes < 8192:
                 node = pending.pop()
                 self._guard_inspection_nodes += 1
@@ -1684,10 +2059,22 @@ class _LocalDataFlowAnalyzer:
                     ]
                     reasons.extend(self._guard_refusal_reasons(candidate, state, function))
                     self._observe_guard(statement, candidate, state, function, reasons)
+                if isinstance(node, (ast.Name, ast.Attribute)):
+                    name = qualified_name(node)
+                    tracked = state.get(name) if name else None
+                    if tracked is not None and tracked.source is not None:
+                        if name not in tested_values and len(tested_values) < 4:
+                            tested_values.append(name)
                 pending.extend(reversed(list(ast.iter_child_nodes(node))))
             if pending:
                 self._guard_observations_truncated = True
                 self._diagnose("guard_observability_truncated", function=function)
+            elif not seen_calls and not _presence_test(statement.test):
+                # A condition on a tracked value that no containment model
+                # recognizes: it earns no credit, and it must leave a trace so
+                # "nothing seen" and "seen but not modeled" stay distinguishable.
+                for name in tested_values:
+                    self._observe_unrecognized_guard(statement, name, state, function)
             return ()
         return tuple(
             result
@@ -1697,7 +2084,8 @@ class _LocalDataFlowAnalyzer:
         )
 
     def _resolved_containment_guard(self, statement, match, state, function):
-        reasons = self._guard_refusal_reasons(match, state, function)
+        assumptions: list[dict[str, str]] = []
+        reasons = self._guard_refusal_reasons(match, state, function, assumptions)
         if reasons:
             self._observe_guard(statement, match, state, function, reasons)
             return None
@@ -1725,6 +2113,12 @@ class _LocalDataFlowAnalyzer:
                 "residual_risks": ["path.symlink_resolution_not_proven"]
                 if mode == "lexical"
                 else [],
+                # P2, P3: the credit holds only under these stated assumptions.
+                **(
+                    {"assumptions": [item["assumption"] for item in assumptions]}
+                    if assumptions
+                    else {}
+                ),
             },
             column=getattr(match.call, "col_offset", None),
         )
@@ -1735,10 +2129,50 @@ class _LocalDataFlowAnalyzer:
             function,
             ("lexical_only",) if mode == "lexical" else (),
             guarantee.node_id,
+            assumptions,
         )
         return match, variable, guarantee
 
-    def _guard_refusal_reasons(self, match: ContainmentTest, state, function) -> list[str]:
+    def _root_value_relation(self, match: ContainmentTest, state, function: str) -> str:
+        """P3 fact: how the root's input relates to the guarded value's input.
+
+        ``same_input``: the root reads data the joined part also reads.
+        ``distinct_attribute``: both read distinct, non-nested attributes or
+        constant keys of one parameter. Anything else, including a whole
+        object read on either side, is ``unknown``.
+        """
+        current = state.get(path_value_name(match.value))
+        identity = current.path_identity if current is not None else None
+        tail = identity.tail if identity is not None else None
+        root = self._access_fact(match.root, state, function)
+        if tail is None or root is None or not tail or not root.paths:
+            return "unknown"
+        value_paths = {access_path_key(path) for path in tail}
+        root_paths = {access_path_key(path) for path in root.paths}
+        if value_paths & root_paths:
+            return "same_input"
+        if len({path[0] for path in (*value_paths, *root_paths)}) != 1:
+            return "unknown"
+        for value_path in value_paths:
+            for root_path in root_paths:
+                shorter = min(len(value_path), len(root_path))
+                if value_path[:shorter] == root_path[:shorter]:
+                    return "unknown"  # one reads the other, e.g. ``ctx`` or ``ctx.env``
+        return "distinct_attribute"
+
+    def _guard_refusal_reasons(
+        self,
+        match: ContainmentTest,
+        state,
+        function,
+        assumptions: list[dict[str, str]] | None = None,
+    ) -> list[str]:
+        """Reasons to refuse the guard; credit assumptions go to ``assumptions``.
+
+        A root that is credited only under an assumption (configuration root,
+        P2; distinct attribute of the value's source object, P3) adds no
+        reason: it adds an assumption the case must carry.
+        """
         current = state.get(path_value_name(match.value))
         root_name = path_value_name(match.root)
         root_state = self._path_binding(root_name, state)
@@ -1746,6 +2180,9 @@ class _LocalDataFlowAnalyzer:
             match.root, lambda name: _binding_revision(self._path_binding(name, state))
         )
         reasons = []
+        if match.kind == "undelimited_prefix":
+            # Decision P1 (2026-11-14): never credited, whatever the normalization.
+            reasons.append("prefix_without_separator")
         if (
             match.kind == "commonpath"
             and self._path_symbol_version(
@@ -1769,10 +2206,30 @@ class _LocalDataFlowAnalyzer:
             )
             reasons.append("root_reassigned" if same_symbol else "other_root")
         trust = self._root_trust(match.root, state, function)
+        credit: list[dict[str, str]] = []
         if trust == "parameter_unknown":
-            reasons.append("root_parameter_unknown")
+            relation = self._root_value_relation(match, state, function)
+            if relation == "same_input":
+                # P3: the root is read from the very input the value comes
+                # from, so whoever controls the value controls the root.
+                reasons.insert(0, "root_tainted")
+            elif relation == "distinct_attribute":
+                credit.append(
+                    {"reason": "root_same_object", "assumption": ROOT_ATTRIBUTE_INDEPENDENT}
+                )
+            else:
+                reasons.append("root_parameter_unknown")
+        elif trust == "configuration" and self._environment_mutable:
+            # The module writes the process environment: an environment read
+            # is no longer configuration the deployment fixed (P2).
+            reasons.append("root_configuration_mutable")
         elif trust == "configuration":
-            reasons.append("root_configuration_assumption")
+            credit.append(
+                {
+                    "reason": "root_configuration_assumption",
+                    "assumption": ROOT_CONFIGURATION_TRUSTED,
+                }
+            )
         elif trust == "unknown":
             reasons.append("root_trust_unknown")
         elif trust == "remote_demonstrated" and "root_tainted" not in reasons:
@@ -1784,6 +2241,8 @@ class _LocalDataFlowAnalyzer:
             reasons.append("root_ambiguous")
         if self._path_bindings_incomplete and root_name and root_name not in state:
             reasons.append("root_index_incomplete")
+        if assumptions is not None and not reasons:
+            assumptions.extend(credit)
         return reasons
 
     def _select_return_argument_state(
@@ -1926,11 +2385,52 @@ class _LocalDataFlowAnalyzer:
             common_guards = set.intersection(*(set(node.node_id for node in candidate.guarantees) for candidate in candidates))
             if any(node.metadata.get("check_kind") and node.node_id not in common_guards for node in selected.guarantees):
                 selected = _without_containment(selected)
+            if len(active) > 1:
+                # P1/P4: the sink category is not known at a merge, so a branch
+                # whose guards might not count must not borrow its neighbour's
+                # credit. A guard survives only when every branch carrying data
+                # has it: the same guarantee property, or a sanitizer of the same
+                # danger class, whatever the branch order.
+                shared_properties = set.intersection(*(
+                    {_guarantee_key(node) for node in candidate.guarantees}
+                    for candidate in active
+                ))
+                shared_classes = set.intersection(*(
+                    {sanitizer_danger_class(node) for node in candidate.sanitizers}
+                    for candidate in active
+                ))
+
+                def shared(node: DataFlowNode) -> bool:
+                    if node.kind == "sanitizer":
+                        return sanitizer_danger_class(node) in shared_classes
+                    return _guarantee_key(node) in shared_properties
+
+                removed = {
+                    node.node_id
+                    for node in (*selected.sanitizers, *selected.guarantees)
+                    if not shared(node)
+                }
+                dropped = _dedupe_nodes(
+                    node
+                    for candidate in active
+                    for node in (*candidate.sanitizers, *candidate.guarantees)
+                    if not shared(node)
+                )
+                if removed or dropped:
+                    selected = replace(
+                        selected,
+                        sanitizers=tuple(n for n in selected.sanitizers if n.node_id not in removed),
+                        guarantees=tuple(n for n in selected.guarantees if n.node_id not in removed),
+                        nodes=tuple(n for n in selected.nodes if n.node_id not in removed),
+                        merge_dropped=_dedupe_nodes((*selected.merge_dropped, *dropped)),
+                    )
             identities = {candidate.path_identity for candidate in candidates}
+            accesses = {candidate.access for candidate in candidates}
             state[name] = replace(
                 selected, binding_ambiguous=ambiguous,
                 path_identity=selected.path_identity if not ambiguous and len(identities) == 1 else None,
                 concrete_path=len(candidates) == len(branches) and all(candidate.concrete_path for candidate in candidates),
+                access=selected.access if not ambiguous and len(accesses) == 1 else None,
             )
 
     def _walk_expression(self, node: ast.AST, function: str) -> Iterable[ast.AST]:
@@ -2085,8 +2585,10 @@ def _path_to_hypothesis_payload(path: DataFlowPath) -> dict[str, Any]:
         "nodes": [node.to_dict() for node in path.nodes],
         "edges": [edge.to_dict() for edge in path.edges],
         "intermediate_variables": list(path.intermediate_variables),
-        "sanitizers": [node.expression for node in path.sanitizers],
-        "guarantees": [node.expression for node in path.guarantees],
+        # Only guards that count for this sink (P1, P4); the others stay in
+        # ``nodes`` and are listed with their reason in ``uncounted_guards``.
+        "sanitizers": [node.expression for node in path.counted_sanitizers],
+        "guarantees": [node.expression for node in path.counted_guarantees],
         "missing_sanitizers": list(path.missing_sanitizers),
         "missing_guarantees": list(path.missing_sanitizers),
         "confidence": round(float(path.confidence), 3),
@@ -2106,6 +2608,22 @@ def _path_to_hypothesis_payload(path: DataFlowPath) -> dict[str, Any]:
         "truncation_reason": path.truncation_reason,
         "reason": path.rejection_reason or path.truncation_reason,
         "guard_rejections": [dict(item) for item in path.guard_rejections],
+        **_guard_credit_payload(path),
+    }
+
+
+def _guard_credit_payload(path: DataFlowPath) -> dict[str, Any]:
+    """Uncounted guards and credit assumptions, present only when non-empty."""
+    uncounted = [dict(item) for item in path.uncounted_guards]
+    assumptions = list(path.assumptions)
+    return {
+        **({"uncounted_guards": uncounted} if uncounted else {}),
+        **({"assumptions": assumptions} if assumptions else {}),
+        **(
+            {"guard_assumptions": [dict(item) for item in path.guard_assumptions]}
+            if path.guard_assumptions
+            else {}
+        ),
     }
 
 
@@ -2141,6 +2659,214 @@ def _categories_for_finding(finding: Finding) -> set[str]:
     return set()
 
 
+# Decision P1 (2026-11-14): the missing guarantee a lexical-only containment
+# check leaves open, mirroring its residual risk.
+SYMLINK_RESOLUTION_MISSING = "path.symlink_resolution_proven"
+
+# Decisions P2 and P3 (2026-11-14): a guard credited under an assumption keeps
+# it visible on the guarantee node, on the path and on the audit case.
+ROOT_CONFIGURATION_TRUSTED = "root.configuration_trusted"
+ROOT_ATTRIBUTE_INDEPENDENT = "root.attribute_not_controlled_by_value_input"
+
+# Decision P4 (2026-11-14): a sanitizer acts only on its own danger class. The
+# sink categories each taxonomy class protects. A taxonomy class absent from
+# this table (``schema_validation``, ``dependency_validation``) protects no
+# sink. Only a name outside the taxonomy, which a caller declared itself, keeps
+# applying to every sink: its class is unknown, not another one.
+_SANITIZER_SINK_CATEGORIES = {
+    "path": frozenset({"path"}),
+    "xss": frozenset({"template"}),
+}
+
+
+_MUTATING_METHODS = frozenset({
+    "update", "setdefault", "pop", "popitem", "clear", "append", "extend", "insert",
+    "remove", "add", "discard", "sort", "reverse", "__setitem__", "__delitem__",
+    "__setattr__", "__delattr__",
+})
+
+
+def _access_root_name(expr: ast.AST) -> str:
+    """Name an attribute/subscript/call chain starts from, '' otherwise."""
+    for _ in range(64):
+        if isinstance(expr, (ast.Attribute, ast.Subscript, ast.Starred)):
+            expr = expr.value
+        elif isinstance(expr, ast.Call):
+            expr = expr.func
+        else:
+            break
+    return expr.id if isinstance(expr, ast.Name) else ""
+
+
+def _mutation_roots(expr: ast.AST) -> set[str]:
+    """Names whose data a write through ``expr`` may change.
+
+    The chain's root name, plus every name passed to a call met on the way:
+    ``vars(ctx)["env"] = …`` and ``getattr(ctx, "env")["file"] = …`` write
+    ``ctx``.
+    """
+    roots: set[str] = set()
+    for _ in range(64):
+        if isinstance(expr, (ast.Attribute, ast.Subscript, ast.Starred)):
+            expr = expr.value
+        elif isinstance(expr, ast.Call):
+            for argument in (*expr.args, *(keyword.value for keyword in expr.keywords)):
+                roots |= {item.id for item in ast.walk(argument) if isinstance(item, ast.Name)}
+            expr = expr.func
+        elif isinstance(expr, ast.NamedExpr):
+            roots.add(expr.target.id)  # ``(c := ctx).env = …`` writes ``ctx``
+            expr = expr.value
+        else:
+            break
+    if isinstance(expr, ast.Name):
+        roots.add(expr.id)
+    return roots
+
+
+def _access_unstable_names(function: ast.AST, parameters: set[str]) -> frozenset[str]:
+    """P3: names whose access path a local reading cannot vouch for.
+
+    The dataflow assigns plain assignments only. A name also bound by a loop,
+    ``with``, ``except``, walrus, import, ``global``/``nonlocal``, ``del``,
+    a nested definition or a ``match`` pattern is unstable, and so is a
+    parameter whose data is written in place, directly or through a local
+    alias (``env = ctx.env; env["file"] = …``). ``"*"`` means every name.
+    """
+    nodes: list[ast.AST] = []
+    pending = list(getattr(function, "body", ()))
+    while pending:
+        if len(nodes) >= 8192:
+            return frozenset({"*"})
+        node = pending.pop()
+        nodes.append(node)
+        pending.extend(ast.iter_child_nodes(node))
+
+    def names(target: ast.AST | None) -> set[str]:
+        if target is None:
+            return set()
+        return {item.id for item in ast.walk(target) if isinstance(item, ast.Name)}
+
+    unstable: set[str] = set()
+    links: dict[str, set[str]] = {}
+    mutated: set[str] = set()
+    match_names = tuple(
+        getattr(ast, kind) for kind in ("MatchAs", "MatchStar") if hasattr(ast, kind)
+    )
+    def link(target: ast.AST | None, value: ast.AST | None) -> None:
+        for name in names(target):
+            links.setdefault(name, set()).update(names(value))
+
+    for node in nodes:
+        if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+            # The analysis walks a loop body once: a name stored anywhere in a
+            # loop may hold, at the guard, a value from a later iteration.
+            unstable |= {
+                item.id
+                for item in ast.walk(node)
+                if isinstance(item, ast.Name) and isinstance(item.ctx, (ast.Store, ast.Del))
+            }
+            if not isinstance(node, ast.While):
+                link(node.target, node.iter)
+        elif isinstance(node, ast.comprehension):
+            unstable |= names(node.target)
+            link(node.target, node.iter)
+        elif isinstance(node, ast.NamedExpr):
+            unstable |= names(node.target)
+            link(node.target, node.value)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            unstable.add(node.name)
+        elif isinstance(node, ast.withitem):
+            unstable |= names(node.optional_vars)
+            link(node.optional_vars, node.context_expr)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            unstable |= {(alias.asname or alias.name).split(".", 1)[0] for alias in node.names}
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            unstable |= set(node.names)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            unstable.add(node.name)
+        elif isinstance(node, ast.Delete):
+            unstable |= {item.id for item in node.targets if isinstance(item, ast.Name)}
+        elif match_names and isinstance(node, match_names) and getattr(node, "name", None):
+            unstable.add(node.name)
+        elif hasattr(ast, "MatchMapping") and isinstance(node, ast.MatchMapping) and node.rest:
+            unstable.add(node.rest)
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            read = names(node.value)
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, (ast.Name, ast.Tuple, ast.List, ast.Starred)):
+                    for name in names(target):
+                        links.setdefault(name, set()).update(read)
+                if isinstance(target, (ast.Tuple, ast.List, ast.Starred)):
+                    # Unpacked elements carry no access path (``_assign_target``).
+                    unstable |= names(target)
+        if isinstance(node, (ast.Attribute, ast.Subscript)) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            mutated |= _mutation_roots(node)
+        elif isinstance(node, ast.AugAssign):
+            mutated |= _mutation_roots(node.target)
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute) and node.func.attr in _MUTATING_METHODS:
+                # ``env.update(...)`` writes ``env``; ``dict.update(ctx.env, …)``
+                # and ``object.__setattr__(ctx, …)`` write their first argument.
+                mutated |= _mutation_roots(node.func.value)
+                if node.args:
+                    mutated |= _mutation_roots(node.args[0])
+            elif (
+                isinstance(node.func, ast.Name)
+                and node.func.id in {"setattr", "delattr"}
+                and node.args
+            ):
+                mutated |= _mutation_roots(node.args[0])
+
+    def aliased_parameters(name: str) -> set[str]:
+        seen, todo, found = set(), [name], set()
+        while todo and len(seen) < 4096:
+            current = todo.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            if current in parameters:
+                found.add(current)
+            todo.extend(links.get(current, ()))
+        return found
+
+    for root in mutated:
+        if root:
+            unstable |= aliased_parameters(root)
+    return frozenset(unstable)
+
+
+def guarantee_is_counted(node: DataFlowNode) -> bool:
+    """Decision P1: a lexical containment check is a recorded fact, never proof."""
+    return node.metadata.get("containment_mode") != "lexical"
+
+
+def sanitizer_danger_class(node: DataFlowNode) -> str:
+    """Danger class of a sanitizer node from the taxonomy, '' when unknown.
+
+    The most specific matching pattern wins (``html.escape`` before
+    ``escape``), with the same name matching rule as sanitizer detection.
+    """
+    metadata = node.metadata if isinstance(node.metadata, dict) else {}
+    name = str(metadata.get("sanitizer_call") or metadata.get("call_name") or "")
+    if not name:
+        name = node.expression.split("(", 1)[0]
+    lowered = name.strip().lower()
+    best, category = "", ""
+    for pattern in SANITIZER_PATTERNS:
+        candidate = pattern.name.lower()
+        if (lowered == candidate or lowered.endswith("." + candidate)) and len(candidate) > len(best):
+            best, category = candidate, pattern.category
+    return category
+
+
+def sanitizer_applies_to_sink(node: DataFlowNode, sink_category: str) -> bool:
+    danger_class = sanitizer_danger_class(node)
+    if not danger_class:
+        return True  # caller-declared name outside the taxonomy
+    return sink_category in _SANITIZER_SINK_CATEGORIES.get(danger_class, frozenset())
+
+
 def _missing_for_sink(
     spec: _SinkSpec,
     sanitizers: tuple[DataFlowNode, ...],
@@ -2169,11 +2895,11 @@ def _missing_for_sink(
 
 def _path_confidence(
     spec: _SinkSpec,
-    state: _ExpressionState,
+    sanitizers: tuple[DataFlowNode, ...],
     guarantees: tuple[DataFlowNode, ...],
 ) -> float:
     base = 0.9 if spec.severity == "critical" else 0.82
-    if guarantees or state.sanitizers:
+    if guarantees or sanitizers:
         return min(base, 0.68)
     return base
 
@@ -2202,10 +2928,50 @@ def _with_flow_node(state: _ExpressionState, node: DataFlowNode) -> _ExpressionS
     )
 
 
+def _presence_test(test: ast.AST, depth: int = 0) -> bool:
+    """True for tests that only ask whether a value is present or of a type.
+
+    ``if not name``, ``if name is None``, ``if name == ""`` and
+    ``isinstance(name, str)`` say nothing about where a path points; reporting
+    them as unrecognized guards would drown the conditions that do.
+    """
+    if depth > 16:
+        return False
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return _presence_test(test.operand, depth + 1)
+    if isinstance(test, ast.BoolOp):
+        return all(_presence_test(value, depth + 1) for value in test.values)
+    if isinstance(test, (ast.Name, ast.Attribute)):
+        return True
+    if isinstance(test, ast.Compare) and len(test.ops) == 1:
+        other = test.comparators[0]
+        if isinstance(test.ops[0], (ast.Is, ast.IsNot)):
+            return True
+        if isinstance(test.ops[0], (ast.Eq, ast.NotEq)):
+            return any(
+                isinstance(side, ast.Constant) and side.value in (None, "", b"")
+                for side in (test.left, other)
+            )
+    if isinstance(test, ast.Call) and qualified_name(test.func) == "isinstance":
+        return True
+    return False
+
+
 def _binding_revision(state: _ExpressionState) -> str:
     if state.binding_ambiguous:
         return "ambiguous"
     return next((node.node_id for node in reversed(state.nodes) if node.kind in {"variable", "source"}), "unbound")
+
+
+def _guarantee_key(node: DataFlowNode) -> tuple[str, str]:
+    """What two branches must share for a guarantee to survive their merge.
+
+    A containment check is tied to its own node (it constrains one value
+    version); a call guarantee (``default_storage.path``) states a property.
+    """
+    if node.metadata.get("check_kind"):
+        return ("check", node.node_id)
+    return ("property", node.expression)
 
 
 def _without_containment(state: _ExpressionState) -> _ExpressionState:
@@ -2230,6 +2996,7 @@ def _combine_states(left: _ExpressionState, right: _ExpressionState) -> _Express
         variables=_dedupe_strings((*left.variables, *right.variables)),
         confidence=max(left.confidence, right.confidence),
         binding_ambiguous=left.binding_ambiguous or right.binding_ambiguous or multiple_sources,
+        merge_dropped=_dedupe_nodes((*left.merge_dropped, *right.merge_dropped)),
     )
 
 
@@ -2297,8 +3064,10 @@ def _path_sort_key(path: DataFlowPath) -> tuple[Any, ...]:
 def _target_names(node: ast.AST) -> list[str]:
     if isinstance(node, ast.Name):
         return [node.id]
-    if isinstance(node, ast.Tuple):
+    if isinstance(node, (ast.Tuple, ast.List)):
         return [name for item in node.elts for name in _target_names(item)]
+    if isinstance(node, ast.Starred):
+        return _target_names(node.value)
     if isinstance(node, ast.Attribute):
         name = _expr_name(node)
         return [name] if name else []

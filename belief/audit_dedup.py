@@ -20,6 +20,14 @@ def audit_case_cluster_key(case: AuditCase) -> str:
         "|".join(_path_tail(case.dataflow_path)),
         "|".join(sorted(case.missing_guarantees)),
     ]
+    # P2/P3: a credit resting on an assumption is not the same verdict as an
+    # unconditional one; never let one hide the other behind a representative.
+    metadata = case.metadata if isinstance(case.metadata, dict) else {}
+    assumptions = sorted(
+        {str(item) for item in metadata.get("assumptions") or () if str(item)}
+    )
+    if assumptions:
+        parts.append("assumptions:" + "|".join(assumptions))
     normalized = "\x1f".join(_normalize(part) for part in parts)
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
 

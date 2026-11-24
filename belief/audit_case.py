@@ -8,6 +8,7 @@ stable Finding model and they do not create a new analysis framework.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 import ast
@@ -207,13 +208,36 @@ def build_audit_cases(
     findings: Iterable[Finding],
     *,
     dataflow_summaries: dict[str, DataFlowSummary] | Iterable[DataFlowSummary] | None = None,
+    reconcile: bool = True,
 ) -> list[AuditCase]:
-    """Build deterministic audit cases from findings and optional dataflow."""
+    """Build deterministic audit cases from findings and optional dataflow.
+
+    With ``reconcile`` (the default) producers are reconciled into one case per
+    sink; ``reconcile=False`` returns the per-finding cases for diagnosis.
+    """
+    from .audit_reconcile import OperationAnchor, reconcile_audit_cases, sink_identity
+    from .dataflow import finding_operation_anchor
+
     cases: list[AuditCase] = []
+    anchors: dict[str, OperationAnchor] = {}
     for finding in findings:
         case = audit_case_from_finding(finding)
         if case is not None:
             cases.append(case)
+            if reconcile and sink_identity(case) is None:
+                function, line = finding_operation_anchor(finding)
+                metadata = finding.metadata if isinstance(finding.metadata, dict) else {}
+                variables = metadata.get("predicate_variables")
+                anchors.setdefault(
+                    case.case_id,
+                    OperationAnchor(
+                        function=function,
+                        line=line,
+                        variables=_strings(variables)
+                        if isinstance(variables, (list, tuple))
+                        else (),
+                    ),
+                )
 
     existing = {
         (_norm_path(case.file), case.line or 0, case.case_type, case.source, case.sink)
@@ -228,7 +252,10 @@ def build_audit_cases(
             existing.add(key)
             cases.append(case)
 
-    return sort_audit_cases(_dedupe_cases(cases))
+    cases = _dedupe_cases(cases)
+    if reconcile:
+        return reconcile_audit_cases(cases, anchors)
+    return sort_audit_cases(cases)
 
 
 def attach_route_context_to_audit_cases(
@@ -313,6 +340,7 @@ def audit_case_from_finding(finding: Finding) -> AuditCase | None:
         related_finding_fingerprint=finding.fingerprint,
         metadata={
             **({"guard_rejections": _json_safe(dataflow["guard_rejections"])} if dataflow.get("guard_rejections") else {}),
+            **_assumption_metadata(dataflow.get("assumptions"), dataflow.get("guard_assumptions")),
             **({"api_model": _json_safe(api_model)} if api_model else {}),
         },
         reason=reason,
@@ -327,8 +355,9 @@ def audit_case_from_finding(finding: Finding) -> AuditCase | None:
 def audit_case_from_dataflow_path(path: DataFlowPath) -> AuditCase:
     """Create an audit case from a dataflow-only query/path explanation."""
     case_type = _case_type_for_dataflow(path)
-    guarantees = tuple(node.expression for node in path.guarantees)
-    sanitizers = tuple(node.expression for node in path.sanitizers)
+    # Guards that do not count for this sink (P1, P4) stay in the flow nodes.
+    guarantees = tuple(node.expression for node in path.counted_guarantees)
+    sanitizers = tuple(node.expression for node in path.counted_sanitizers)
     missing = tuple(path.missing_sanitizers)
     severity = "high" if path.review_priority in {"critical", "high"} else "medium"
     status = "protected" if (guarantees or sanitizers) and not missing else "needs_review"
@@ -371,9 +400,60 @@ def audit_case_from_dataflow_path(path: DataFlowPath) -> AuditCase:
         structured_dataflow=_structured_dataflow_from_path(path),
         metadata={
             **({"guard_rejections": [dict(item) for item in path.guard_rejections]} if path.guard_rejections else {}),
+            **_assumption_metadata(path.assumptions, path.guard_assumptions),
             **({"api_model": _json_safe(path.sink.metadata["api_model"])} if path.sink.metadata.get("api_model") else {}),
         },
     )
+
+
+def _assumption_metadata(assumptions: Any, records: Any) -> dict[str, Any]:
+    """P2/P3: a guard credited under an assumption keeps it on the case.
+
+    ``assumptions`` lists what must hold for the ``protected`` status to be
+    true; reportability must not treat such a case as proven.
+    """
+    values = _strings(assumptions) if isinstance(assumptions, (list, tuple)) else ()
+    items = [dict(item) for item in records if isinstance(item, Mapping)] if isinstance(records, (list, tuple)) else []
+    return {
+        **({"assumptions": list(values)} if values else {}),
+        **({"guard_assumptions": _json_safe(items)} if items else {}),
+    }
+
+
+def merge_credit_assumptions(
+    representative: AuditCase, members: Iterable[AuditCase]
+) -> AuditCase:
+    """Keep every credit assumption when grouped cases collapse to one.
+
+    Deduplication and reconciliation keep one representative's metadata. When
+    the group is ``protected``, the protection is only as strong as its
+    weakest credited member: an assumption carried by any protected member
+    stays on the representative, so reportability still sees it.
+    """
+    if representative.status != "protected":
+        return representative
+    assumptions: list[str] = []
+    records: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for case in (representative, *members):
+        metadata = case.metadata if isinstance(case.metadata, Mapping) else {}
+        if case.status != "protected":
+            continue
+        assumptions.extend(_strings(metadata.get("assumptions") or ()))
+        for record in metadata.get("guard_assumptions") or ():
+            if not isinstance(record, Mapping):
+                continue
+            key = json.dumps(_json_safe(dict(record)), sort_keys=True, default=str)
+            if key not in seen:
+                seen.add(key)
+                records.append(dict(record))
+    merged = _assumption_metadata(sorted(set(assumptions)), records)
+    if not merged:
+        return representative
+    metadata = representative.metadata if isinstance(representative.metadata, Mapping) else {}
+    if all(metadata.get(key) == value for key, value in merged.items()):
+        return representative
+    return replace(representative, metadata={**metadata, **merged})
 
 
 def summarize_audit_cases(cases: Iterable[AuditCase]) -> dict[str, int]:
@@ -856,7 +936,7 @@ def _structured_dataflow_from_path(path: DataFlowPath) -> dict[str, Any]:
 
     guard_applicability = getattr(path, "guard_applicability", None)
     if not isinstance(guard_applicability, dict):
-        guards = tuple((*path.guarantees, *path.sanitizers))
+        guards = tuple((*path.counted_guarantees, *path.counted_sanitizers))
         source_order = _node_order(path.source)
         sink_order = _node_order(path.sink)
         guard_orders = tuple(_node_order(node) for node in guards)
@@ -927,6 +1007,16 @@ def _structured_dataflow_from_path(path: DataFlowPath) -> dict[str, Any]:
         "rejection_reason": rejection_reason,
         "truncation_reason": truncation_reason,
         "guard_rejections": _json_safe(list(getattr(path, "guard_rejections", ()) or ())),
+        **(
+            {"guard_assumptions": _json_safe(list(path.guard_assumptions))}
+            if getattr(path, "guard_assumptions", ())
+            else {}
+        ),
+        **(
+            {"uncounted_guards": _json_safe(list(path.uncounted_guards))}
+            if path.uncounted_guards
+            else {}
+        ),
     }
 
 
@@ -999,6 +1089,16 @@ def _structured_dataflow_from_payload(
         "ordered_edges": _json_safe(edges),
         "function_context": str(dataflow.get("function") or ""),
         "guard_rejections": _json_safe(dataflow.get("guard_rejections") or []),
+        **(
+            {"guard_assumptions": _json_safe(dataflow["guard_assumptions"])}
+            if isinstance(dataflow.get("guard_assumptions"), list) and dataflow["guard_assumptions"]
+            else {}
+        ),
+        **(
+            {"uncounted_guards": _json_safe(dataflow["uncounted_guards"])}
+            if isinstance(dataflow.get("uncounted_guards"), list) and dataflow["uncounted_guards"]
+            else {}
+        ),
         "guard_applicability": _json_safe(guard_applicability),
         "rejection_reason": str(
             dataflow.get("rejection_reason")
@@ -1095,6 +1195,7 @@ def _guards_are_on_serialized_path(path: DataFlowPath, guards: tuple[Any, ...]) 
 
 
 __all__ = [
+    "merge_credit_assumptions",
     "AUDIT_SCHEMA_VERSION",
     "STRUCTURED_DATAFLOW_SCHEMA_VERSION",
     "AUDIT_CASE_STATUSES",
